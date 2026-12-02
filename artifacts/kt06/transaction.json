@@ -1,0 +1,38 @@
+{
+  "transactionOptions": {
+    "readPreference": "primary",
+    "readConcern": {
+      "level": "snapshot"
+    },
+    "writeConcern": {
+      "w": "majority"
+    }
+  },
+  "committed": {
+    "inspectionId": "6b100e196d7e8669ba5ccfa4",
+    "inspectionCount": 1,
+    "lastInspectionId": "6b100e196d7e8669ba5ccfa4",
+    "procedureTitle": "Проверка GPS"
+  },
+  "rolledBack": {
+    "inspectionId": "6b100e196d7e8669ba5ccfa5",
+    "errorCode": 121,
+    "attempts": 1,
+    "inspectionCount": 0,
+    "lastInspectionId": "6b100e196d7e8669ba5ccfa4",
+    "procedureTitle": "Проверка GPS"
+  },
+  "retried": {
+    "inspectionId": "6b100e196d7e8669ba5ccfa6",
+    "attempts": 2,
+    "conflict": {
+      "code": 112,
+      "labels": [
+        "TransientTransactionError"
+      ]
+    },
+    "inspectionCount": 1,
+    "lastInspectionId": "6b100e196d7e8669ba5ccfa6",
+    "procedureTitle": "Осмотр GNSS"
+  }
+}

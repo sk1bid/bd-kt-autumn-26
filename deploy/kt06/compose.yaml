@@ -1,0 +1,38 @@
+name: transport-kt06
+
+x-mongo: &mongo
+  image: mongo:8.0
+  command: [mongod, --replSet, kt06, --bind_ip_all, --oplogSize, "128"]
+  healthcheck:
+    test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok ? 0 : 1)"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+services:
+  mongo1:
+    <<: *mongo
+    volumes:
+      - mongo1:/data/db
+      - ../../mongo/kt05:/kt05:ro
+      - ../../mongo/kt06/init.js:/init-kt06.js:ro
+  mongo2:
+    <<: *mongo
+    volumes: [mongo2:/data/db]
+  mongo3:
+    <<: *mongo
+    volumes: [mongo3:/data/db]
+  demo:
+    build: .
+    command: [sleep, infinity]
+    volumes:
+      - ../../mongo/kt06:/app/scenarios:ro
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  mongo1:
+  mongo2:
+  mongo3:

@@ -1,0 +1,836 @@
+{
+  "mongoVersion": "8.0.38",
+  "fixtureCount": 60000,
+  "rounds": 7,
+  "guarantees": {
+    "readPreference": "primary",
+    "readConcern": {
+      "level": "majority"
+    },
+    "writeConcern": {
+      "w": "majority"
+    }
+  },
+  "indexes": [
+    {
+      "name": "device_recent",
+      "key": {
+        "deviceId": 1,
+        "observedAt": -1
+      }
+    },
+    {
+      "name": "symptom_since",
+      "key": {
+        "findings.symptomIds": 1,
+        "observedAt": 1
+      }
+    }
+  ],
+  "queries": {
+    "before": {
+      "recentByDevice": {
+        "executionTimeMillis": 12,
+        "totalDocsExamined": 60000,
+        "totalKeysExamined": 0,
+        "nReturned": 20,
+        "runsMillis": [
+          13,
+          13,
+          12,
+          12,
+          12,
+          12,
+          12
+        ],
+        "winningPlan": [
+          {
+            "stage": "SORT"
+          },
+          {
+            "stage": "COLLSCAN"
+          }
+        ]
+      },
+      "symptomSinceDate": {
+        "executionTimeMillis": 18,
+        "totalDocsExamined": 60000,
+        "totalKeysExamined": 0,
+        "nReturned": 300,
+        "runsMillis": [
+          18,
+          18,
+          18,
+          18,
+          18,
+          18,
+          18
+        ],
+        "winningPlan": [
+          {
+            "stage": "COLLSCAN"
+          }
+        ]
+      }
+    },
+    "after": {
+      "recentByDevice": {
+        "executionTimeMillis": 0,
+        "totalDocsExamined": 20,
+        "totalKeysExamined": 20,
+        "nReturned": 20,
+        "runsMillis": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "winningPlan": [
+          {
+            "stage": "LIMIT"
+          },
+          {
+            "stage": "FETCH"
+          },
+          {
+            "stage": "IXSCAN",
+            "indexName": "device_recent"
+          }
+        ]
+      },
+      "symptomSinceDate": {
+        "executionTimeMillis": 0,
+        "totalDocsExamined": 300,
+        "totalKeysExamined": 300,
+        "nReturned": 300,
+        "runsMillis": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "winningPlan": [
+          {
+            "stage": "FETCH"
+          },
+          {
+            "stage": "IXSCAN",
+            "indexName": "symptom_since"
+          }
+        ]
+      }
+    },
+    "sameResultIds": true,
+    "plansBefore": {
+      "recentByDevice": {
+        "explainVersion": "1",
+        "queryPlanner": {
+          "namespace": "transport_inspections.inspections",
+          "parsedQuery": {
+            "deviceId": {
+              "$eq": 117
+            }
+          },
+          "indexFilterSet": false,
+          "queryHash": "004DE28C",
+          "planCacheShapeHash": "004DE28C",
+          "planCacheKey": "23739AE4",
+          "optimizationTimeMillis": 0,
+          "maxIndexedOrSolutionsReached": false,
+          "maxIndexedAndSolutionsReached": false,
+          "maxScansToExplodeReached": false,
+          "prunedSimilarIndexes": false,
+          "winningPlan": {
+            "isCached": false,
+            "stage": "SORT",
+            "sortPattern": {
+              "observedAt": -1
+            },
+            "memLimit": 104857600,
+            "limitAmount": 20,
+            "type": "simple",
+            "inputStage": {
+              "stage": "COLLSCAN",
+              "filter": {
+                "deviceId": {
+                  "$eq": 117
+                }
+              },
+              "direction": "forward"
+            }
+          },
+          "rejectedPlans": []
+        },
+        "executionStats": {
+          "executionSuccess": true,
+          "nReturned": 20,
+          "executionTimeMillis": 13,
+          "totalKeysExamined": 0,
+          "totalDocsExamined": 60000,
+          "executionStages": {
+            "isCached": false,
+            "stage": "SORT",
+            "nReturned": 20,
+            "executionTimeMillisEstimate": 8,
+            "works": 60022,
+            "advanced": 20,
+            "needTime": 60001,
+            "needYield": 0,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "sortPattern": {
+              "observedAt": -1
+            },
+            "memLimit": 104857600,
+            "limitAmount": 20,
+            "type": "simple",
+            "totalDataSizeSorted": 5000,
+            "usedDisk": false,
+            "spills": 0,
+            "spilledDataStorageSize": 0,
+            "inputStage": {
+              "stage": "COLLSCAN",
+              "filter": {
+                "deviceId": {
+                  "$eq": 117
+                }
+              },
+              "nReturned": 200,
+              "executionTimeMillisEstimate": 8,
+              "works": 60001,
+              "advanced": 200,
+              "needTime": 59800,
+              "needYield": 0,
+              "saveState": 0,
+              "restoreState": 0,
+              "isEOF": 1,
+              "direction": "forward",
+              "docsExamined": 60000
+            }
+          }
+        },
+        "queryShapeHash": "1402CEC0A8A4D0D67F7CD04A67EB53AC77F17249BE94330B8E7091E5B4F809B3",
+        "command": {
+          "find": "inspections",
+          "filter": {
+            "deviceId": 117
+          },
+          "sort": {
+            "observedAt": -1
+          },
+          "limit": 20,
+          "$db": "transport_inspections"
+        },
+        "serverInfo": {
+          "version": "8.0.38"
+        },
+        "serverParameters": {
+          "internalQueryFacetBufferSizeBytes": 104857600,
+          "internalQueryFacetMaxOutputDocSizeBytes": 104857600,
+          "internalLookupStageIntermediateDocumentMaxSizeBytes": 104857600,
+          "internalDocumentSourceGroupMaxMemoryBytes": 104857600,
+          "internalQueryMaxBlockingSortMemoryUsageBytes": 104857600,
+          "internalQueryProhibitBlockingMergeOnMongoS": 0,
+          "internalQueryMaxAddToSetBytes": 104857600,
+          "internalDocumentSourceSetWindowFieldsMaxMemoryBytes": 104857600,
+          "internalQueryFrameworkControl": "trySbeRestricted",
+          "internalQueryPlannerIgnoreIndexWithCollationForRegex": 1
+        },
+        "ok": 1,
+        "$clusterTime": {
+          "clusterTime": {
+            "$timestamp": "7714681649337729032"
+          },
+          "signature": {
+            "hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "keyId": 0
+          }
+        },
+        "operationTime": {
+          "$timestamp": "7714681649337729032"
+        }
+      },
+      "symptomSinceDate": {
+        "explainVersion": "1",
+        "queryPlanner": {
+          "namespace": "transport_inspections.inspections",
+          "parsedQuery": {
+            "$and": [
+              {
+                "findings.symptomIds": {
+                  "$eq": "660000000000000000000002"
+                }
+              },
+              {
+                "observedAt": {
+                  "$gte": "2026-09-21T20:00:00.000Z"
+                }
+              }
+            ]
+          },
+          "indexFilterSet": false,
+          "queryHash": "1EF85FFE",
+          "planCacheShapeHash": "1EF85FFE",
+          "planCacheKey": "4DB4D63E",
+          "optimizationTimeMillis": 0,
+          "maxIndexedOrSolutionsReached": false,
+          "maxIndexedAndSolutionsReached": false,
+          "maxScansToExplodeReached": false,
+          "prunedSimilarIndexes": false,
+          "winningPlan": {
+            "isCached": false,
+            "stage": "COLLSCAN",
+            "filter": {
+              "$and": [
+                {
+                  "findings.symptomIds": {
+                    "$eq": "660000000000000000000002"
+                  }
+                },
+                {
+                  "observedAt": {
+                    "$gte": "2026-09-21T20:00:00.000Z"
+                  }
+                }
+              ]
+            },
+            "direction": "forward"
+          },
+          "rejectedPlans": []
+        },
+        "executionStats": {
+          "executionSuccess": true,
+          "nReturned": 300,
+          "executionTimeMillis": 18,
+          "totalKeysExamined": 0,
+          "totalDocsExamined": 60000,
+          "executionStages": {
+            "isCached": false,
+            "stage": "COLLSCAN",
+            "filter": {
+              "$and": [
+                {
+                  "findings.symptomIds": {
+                    "$eq": "660000000000000000000002"
+                  }
+                },
+                {
+                  "observedAt": {
+                    "$gte": "2026-09-21T20:00:00.000Z"
+                  }
+                }
+              ]
+            },
+            "nReturned": 300,
+            "executionTimeMillisEstimate": 10,
+            "works": 60001,
+            "advanced": 300,
+            "needTime": 59700,
+            "needYield": 0,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "direction": "forward",
+            "docsExamined": 60000
+          }
+        },
+        "queryShapeHash": "B13A60805363751C27E8C01C66CCA950B097875C4141D25135D9EFFD7FAC5746",
+        "command": {
+          "find": "inspections",
+          "filter": {
+            "findings.symptomIds": "660000000000000000000002",
+            "observedAt": {
+              "$gte": "2026-09-21T20:00:00.000Z"
+            }
+          },
+          "$db": "transport_inspections"
+        },
+        "serverInfo": {
+          "version": "8.0.38"
+        },
+        "serverParameters": {
+          "internalQueryFacetBufferSizeBytes": 104857600,
+          "internalQueryFacetMaxOutputDocSizeBytes": 104857600,
+          "internalLookupStageIntermediateDocumentMaxSizeBytes": 104857600,
+          "internalDocumentSourceGroupMaxMemoryBytes": 104857600,
+          "internalQueryMaxBlockingSortMemoryUsageBytes": 104857600,
+          "internalQueryProhibitBlockingMergeOnMongoS": 0,
+          "internalQueryMaxAddToSetBytes": 104857600,
+          "internalDocumentSourceSetWindowFieldsMaxMemoryBytes": 104857600,
+          "internalQueryFrameworkControl": "trySbeRestricted",
+          "internalQueryPlannerIgnoreIndexWithCollationForRegex": 1
+        },
+        "ok": 1,
+        "$clusterTime": {
+          "clusterTime": {
+            "$timestamp": "7714681649337729032"
+          },
+          "signature": {
+            "hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "keyId": 0
+          }
+        },
+        "operationTime": {
+          "$timestamp": "7714681649337729032"
+        }
+      }
+    },
+    "plansAfter": {
+      "recentByDevice": {
+        "explainVersion": "1",
+        "queryPlanner": {
+          "namespace": "transport_inspections.inspections",
+          "parsedQuery": {
+            "deviceId": {
+              "$eq": 117
+            }
+          },
+          "indexFilterSet": false,
+          "queryHash": "004DE28C",
+          "planCacheShapeHash": "004DE28C",
+          "planCacheKey": "0A6F235D",
+          "optimizationTimeMillis": 0,
+          "maxIndexedOrSolutionsReached": false,
+          "maxIndexedAndSolutionsReached": false,
+          "maxScansToExplodeReached": false,
+          "prunedSimilarIndexes": false,
+          "winningPlan": {
+            "isCached": false,
+            "stage": "LIMIT",
+            "limitAmount": 20,
+            "inputStage": {
+              "stage": "FETCH",
+              "inputStage": {
+                "stage": "IXSCAN",
+                "keyPattern": {
+                  "deviceId": 1,
+                  "observedAt": -1
+                },
+                "indexName": "device_recent",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "deviceId": [],
+                  "observedAt": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "deviceId": [
+                    "[117, 117]"
+                  ],
+                  "observedAt": [
+                    "[MaxKey, MinKey]"
+                  ]
+                }
+              }
+            }
+          },
+          "rejectedPlans": []
+        },
+        "executionStats": {
+          "executionSuccess": true,
+          "nReturned": 20,
+          "executionTimeMillis": 0,
+          "totalKeysExamined": 20,
+          "totalDocsExamined": 20,
+          "executionStages": {
+            "isCached": false,
+            "stage": "LIMIT",
+            "nReturned": 20,
+            "executionTimeMillisEstimate": 0,
+            "works": 21,
+            "advanced": 20,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "limitAmount": 20,
+            "inputStage": {
+              "stage": "FETCH",
+              "nReturned": 20,
+              "executionTimeMillisEstimate": 0,
+              "works": 20,
+              "advanced": 20,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 0,
+              "restoreState": 0,
+              "isEOF": 0,
+              "docsExamined": 20,
+              "alreadyHasObj": 0,
+              "inputStage": {
+                "stage": "IXSCAN",
+                "nReturned": 20,
+                "executionTimeMillisEstimate": 0,
+                "works": 20,
+                "advanced": 20,
+                "needTime": 0,
+                "needYield": 0,
+                "saveState": 0,
+                "restoreState": 0,
+                "isEOF": 0,
+                "keyPattern": {
+                  "deviceId": 1,
+                  "observedAt": -1
+                },
+                "indexName": "device_recent",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "deviceId": [],
+                  "observedAt": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "deviceId": [
+                    "[117, 117]"
+                  ],
+                  "observedAt": [
+                    "[MaxKey, MinKey]"
+                  ]
+                },
+                "keysExamined": 20,
+                "seeks": 1,
+                "dupsTested": 0,
+                "dupsDropped": 0
+              }
+            }
+          }
+        },
+        "queryShapeHash": "1402CEC0A8A4D0D67F7CD04A67EB53AC77F17249BE94330B8E7091E5B4F809B3",
+        "command": {
+          "find": "inspections",
+          "filter": {
+            "deviceId": 117
+          },
+          "sort": {
+            "observedAt": -1
+          },
+          "limit": 20,
+          "$db": "transport_inspections"
+        },
+        "serverInfo": {
+          "version": "8.0.38"
+        },
+        "serverParameters": {
+          "internalQueryFacetBufferSizeBytes": 104857600,
+          "internalQueryFacetMaxOutputDocSizeBytes": 104857600,
+          "internalLookupStageIntermediateDocumentMaxSizeBytes": 104857600,
+          "internalDocumentSourceGroupMaxMemoryBytes": 104857600,
+          "internalQueryMaxBlockingSortMemoryUsageBytes": 104857600,
+          "internalQueryProhibitBlockingMergeOnMongoS": 0,
+          "internalQueryMaxAddToSetBytes": 104857600,
+          "internalDocumentSourceSetWindowFieldsMaxMemoryBytes": 104857600,
+          "internalQueryFrameworkControl": "trySbeRestricted",
+          "internalQueryPlannerIgnoreIndexWithCollationForRegex": 1
+        },
+        "ok": 1,
+        "$clusterTime": {
+          "clusterTime": {
+            "$timestamp": "7714681653632714399"
+          },
+          "signature": {
+            "hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "keyId": 0
+          }
+        },
+        "operationTime": {
+          "$timestamp": "7714681653632714399"
+        }
+      },
+      "symptomSinceDate": {
+        "explainVersion": "1",
+        "queryPlanner": {
+          "namespace": "transport_inspections.inspections",
+          "parsedQuery": {
+            "$and": [
+              {
+                "findings.symptomIds": {
+                  "$eq": "660000000000000000000002"
+                }
+              },
+              {
+                "observedAt": {
+                  "$gte": "2026-09-21T20:00:00.000Z"
+                }
+              }
+            ]
+          },
+          "indexFilterSet": false,
+          "queryHash": "1EF85FFE",
+          "planCacheShapeHash": "1EF85FFE",
+          "planCacheKey": "68080521",
+          "optimizationTimeMillis": 0,
+          "maxIndexedOrSolutionsReached": false,
+          "maxIndexedAndSolutionsReached": false,
+          "maxScansToExplodeReached": false,
+          "prunedSimilarIndexes": false,
+          "winningPlan": {
+            "isCached": false,
+            "stage": "FETCH",
+            "inputStage": {
+              "stage": "IXSCAN",
+              "keyPattern": {
+                "findings.symptomIds": 1,
+                "observedAt": 1
+              },
+              "indexName": "symptom_since",
+              "isMultiKey": true,
+              "multiKeyPaths": {
+                "findings.symptomIds": [
+                  "findings",
+                  "findings.symptomIds"
+                ],
+                "observedAt": []
+              },
+              "isUnique": false,
+              "isSparse": false,
+              "isPartial": false,
+              "indexVersion": 2,
+              "direction": "forward",
+              "indexBounds": {
+                "findings.symptomIds": [
+                  "[ObjectId('660000000000000000000002'), ObjectId('660000000000000000000002')]"
+                ],
+                "observedAt": [
+                  "[new Date(1790020800000), new Date(9223372036854775807)]"
+                ]
+              }
+            }
+          },
+          "rejectedPlans": []
+        },
+        "executionStats": {
+          "executionSuccess": true,
+          "nReturned": 300,
+          "executionTimeMillis": 0,
+          "totalKeysExamined": 300,
+          "totalDocsExamined": 300,
+          "executionStages": {
+            "isCached": false,
+            "stage": "FETCH",
+            "nReturned": 300,
+            "executionTimeMillisEstimate": 0,
+            "works": 301,
+            "advanced": 300,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "docsExamined": 300,
+            "alreadyHasObj": 0,
+            "inputStage": {
+              "stage": "IXSCAN",
+              "nReturned": 300,
+              "executionTimeMillisEstimate": 0,
+              "works": 301,
+              "advanced": 300,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 0,
+              "restoreState": 0,
+              "isEOF": 1,
+              "keyPattern": {
+                "findings.symptomIds": 1,
+                "observedAt": 1
+              },
+              "indexName": "symptom_since",
+              "isMultiKey": true,
+              "multiKeyPaths": {
+                "findings.symptomIds": [
+                  "findings",
+                  "findings.symptomIds"
+                ],
+                "observedAt": []
+              },
+              "isUnique": false,
+              "isSparse": false,
+              "isPartial": false,
+              "indexVersion": 2,
+              "direction": "forward",
+              "indexBounds": {
+                "findings.symptomIds": [
+                  "[ObjectId('660000000000000000000002'), ObjectId('660000000000000000000002')]"
+                ],
+                "observedAt": [
+                  "[new Date(1790020800000), new Date(9223372036854775807)]"
+                ]
+              },
+              "keysExamined": 300,
+              "seeks": 1,
+              "dupsTested": 300,
+              "dupsDropped": 0
+            }
+          }
+        },
+        "queryShapeHash": "B13A60805363751C27E8C01C66CCA950B097875C4141D25135D9EFFD7FAC5746",
+        "command": {
+          "find": "inspections",
+          "filter": {
+            "findings.symptomIds": "660000000000000000000002",
+            "observedAt": {
+              "$gte": "2026-09-21T20:00:00.000Z"
+            }
+          },
+          "$db": "transport_inspections"
+        },
+        "serverInfo": {
+          "version": "8.0.38"
+        },
+        "serverParameters": {
+          "internalQueryFacetBufferSizeBytes": 104857600,
+          "internalQueryFacetMaxOutputDocSizeBytes": 104857600,
+          "internalLookupStageIntermediateDocumentMaxSizeBytes": 104857600,
+          "internalDocumentSourceGroupMaxMemoryBytes": 104857600,
+          "internalQueryMaxBlockingSortMemoryUsageBytes": 104857600,
+          "internalQueryProhibitBlockingMergeOnMongoS": 0,
+          "internalQueryMaxAddToSetBytes": 104857600,
+          "internalDocumentSourceSetWindowFieldsMaxMemoryBytes": 104857600,
+          "internalQueryFrameworkControl": "trySbeRestricted",
+          "internalQueryPlannerIgnoreIndexWithCollationForRegex": 1
+        },
+        "ok": 1,
+        "$clusterTime": {
+          "clusterTime": {
+            "$timestamp": "7714681653632714399"
+          },
+          "signature": {
+            "hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "keyId": 0
+          }
+        },
+        "operationTime": {
+          "$timestamp": "7714681653632714399"
+        }
+      }
+    }
+  },
+  "bulk": {
+    "insertCount": 2000,
+    "updateCount": 1000,
+    "errors": [
+      {
+        "ordered": true,
+        "inserted": 1,
+        "modified": 0,
+        "errors": [
+          {
+            "index": 1,
+            "code": 11000
+          }
+        ],
+        "skipped": [
+          2,
+          3
+        ],
+        "firstExists": true,
+        "lastExists": false,
+        "note": null
+      },
+      {
+        "ordered": false,
+        "inserted": 2,
+        "modified": 1,
+        "errors": [
+          {
+            "index": 1,
+            "code": 11000
+          }
+        ],
+        "skipped": [],
+        "firstExists": true,
+        "lastExists": true,
+        "note": "Проверена антенна"
+      }
+    ],
+    "before": {
+      "ordered": {
+        "runsMillis": [
+          44.17,
+          45.07,
+          47.68,
+          41.97,
+          45.33,
+          44.22,
+          53.75
+        ],
+        "medianMillis": 45.07
+      },
+      "unordered": {
+        "runsMillis": [
+          40.39,
+          44.54,
+          44.23,
+          50.01,
+          45.46,
+          46.54,
+          54.57
+        ],
+        "medianMillis": 45.46
+      }
+    },
+    "after": {
+      "ordered": {
+        "runsMillis": [
+          47.74,
+          50.52,
+          57.01,
+          48.77,
+          59.4,
+          51.15,
+          58.36
+        ],
+        "medianMillis": 51.15
+      },
+      "unordered": {
+        "runsMillis": [
+          44.51,
+          50.91,
+          49.63,
+          50.31,
+          55.6,
+          51.86,
+          50.81
+        ],
+        "medianMillis": 50.81
+      }
+    }
+  },
+  "storage": {
+    "before": {
+      "count": 60000,
+      "storageSize": 9072640,
+      "totalIndexSize": 4182016,
+      "indexSizes": {
+        "_id_": 4182016
+      },
+      "totalSize": 13254656
+    },
+    "after": {
+      "count": 60000,
+      "storageSize": 9072640,
+      "totalIndexSize": 5734400,
+      "indexSizes": {
+        "_id_": 4182016,
+        "device_recent": 872448,
+        "symptom_since": 679936
+      },
+      "totalSize": 14807040
+    }
+  }
+}

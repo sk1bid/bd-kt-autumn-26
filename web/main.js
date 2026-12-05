@@ -1,90 +1,889 @@
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import '@fontsource-variable/golos-text'
-import {createIcons, BusFront, Clock, Search, LocateFixed, X} from 'lucide'
+import {
+  createIcons,
+  BusFront,
+  Clock,
+  Search,
+  LocateFixed,
+  X,
+  RefreshCw,
+  Send,
+  ClipboardCheck,
+  MapPin,
+} from 'lucide'
 import './style.css'
 
-const icons=()=>createIcons({icons:{BusFront,Clock,Search,LocateFixed,X}})
-const $=s=>document.querySelector(s)
-const origin=L.latLng(55.0302,82.9204)
-const map=L.map('map',{zoomControl:false,zoomSnap:.25,zoomAnimation:false}).setView(origin,15)
-L.control.zoom({position:'topright',zoomInTitle:'Приблизить',zoomOutTitle:'Отдалить'}).addTo(map)
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,
-  attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'})
-  .on('loading',()=> $('output').hidden=true)
-  .on('tileerror',()=> $('output').hidden=false).addTo(map)
-L.control.scale({imperial:false,position:'bottomright'}).addTo(map)
-const layer=L.layerGroup().addTo(map)
-const fleet=[
- [142,55.0325,82.9186,480,'А 142 МК',80],[87,55.0273,82.922,12,'Т 087 ВЕ',95],
- [215,55.031,82.929,40,'С 215 ХР',80],[306,55.0289,82.9102,62,'М 306 ОН',72],
- [54,55.037,82.9155,25,'В 054 ТА',95],[118,55.023,82.925,130,'К 118 МЕ',80],
- [327,55.041,82.932,32,'О 327 АВ',72]
-]
-let center=origin, selected=142
-const rows=$('#rows'), detail=$('article'), search=$('input')
-const bus='<i data-lucide="bus-front"></i>', clock='<i data-lucide="clock"></i>'
-function render(fit=false,focus=false){
- const radius=Number($('select').value)
- layer.clearLayers()
- const area=L.circle(center,{radius,color:'#336bd0',weight:1.5,dashArray:'6 6',fillOpacity:.05,interactive:false}).addTo(layer)
- L.circleMarker(center,{radius:7,weight:3,color:'white',fillOpacity:1,fillColor:'#165bcc',interactive:false}).addTo(layer)
- if(fit) map.fitBounds(area.getBounds(),{padding:[54,66],animate:false})
- const items=fleet.map(([id,lat,lng,age,plate,capacity])=>({id,pos:[lat,lng],age,plate,capacity,d:center.distanceTo([lat,lng])}))
-   .filter(v=>v.d<=radius && String(v.id).includes(search.value.trim())).sort((a,b)=>a.d-b.d)
- $('#count').textContent=items.length
- rows.innerHTML=items.length?'':'<p>Машин нет. Измените радиус или поиск.</p>'
- if(!items.some(v=>v.id===selected)) selected=null
- detail.hidden=selected===null
- for(const {id,pos,age,plate,capacity,d} of items){
-  const active=id===selected, old=age>=300
-  const time=age<60?age+' сек':Math.floor(age/60)+' мин'
-  const ageLabel=(old?clock:'')+time
-  const row=document.createElement('button')
-  row.className='cols row'
-  row.dataset.id=id
-  row.setAttribute('aria-pressed',active)
-  row.innerHTML=`<b>${bus}${id}</b><span>${Math.round(d)} м</span><span class="${old?'old':''}">${ageLabel} назад</span>`
-  rows.append(row)
-  const marker=L.marker(pos,{keyboard:false,bubblingMouseEvents:false,zIndexOffset:active?1000:0,icon:L.divIcon({
-   className:'pin',iconSize:[0,0],html:`<div class="${active?'chosen':''}">${bus}${id}${old?'<span>'+ageLabel+'</span>':''}</div>`
-  })}).addTo(layer)
-  row.onclick=()=>{selected=id; map.panInside(pos,{padding:[88,98],animate:false});render(false,true)}
-  marker.on('click',row.onclick)
-  row.onmouseenter=row.onfocus=()=>marker.getElement().classList.add('hover')
-  row.onmouseleave=row.onblur=()=>marker.getElement().classList.remove('hover')
-  if(active){
-   const at=new Date(Date.UTC(2026,11,5,10,24)-age*1000).toISOString().slice(11,19)
-   detail.innerHTML=`<button aria-label="Закрыть карточку"><i data-lucide="x"></i></button>
-   <div>Автобус · ID ${id}</div><h2>${plate} <small>154</small></h2>
-   <div class="stamp ${old?'old':''}">${clock} Координата в ${at} · ${time} назад</div>
-   <div class="spec"><div>Вместимость<b>${capacity} пассажиров</b></div><div>Допуск до<b>31 декабря 2026</b></div></div>`
-   detail.querySelector('button').onclick=closeCard
+const ICON_SET = {
+  BusFront,
+  Clock,
+  Search,
+  LocateFixed,
+  X,
+  RefreshCw,
+  Send,
+  ClipboardCheck,
+  MapPin,
+}
+
+const renderIcons = () => createIcons({ icons: ICON_SET })
+const $ = selector => document.querySelector(selector)
+
+const esc = value =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+
+const ORIGIN = L.latLng(55.0302, 82.9204)
+
+const KIND_LABELS = {
+  bus: 'Автобус',
+  trolleybus: 'Троллейбус',
+  tram: 'Трамвай',
+}
+
+function transportKindLabel(kind) {
+  return KIND_LABELS[kind] || kind || 'Транспорт'
+}
+
+function formatClock(date = new Date()) {
+  return date.toLocaleTimeString('ru-RU', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+}
+
+function formatDate(isoDate) {
+  if (!isoDate) return '—'
+  const parsed = new Date(`${isoDate}T00:00:00`)
+  if (Number.isNaN(parsed.getTime())) return isoDate
+  return parsed.toLocaleDateString('ru-RU', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+}
+
+function formatTimestamp(isoString) {
+  if (!isoString) return '—'
+  const parsed = new Date(isoString)
+  if (Number.isNaN(parsed.getTime())) return isoString
+  return parsed.toLocaleString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+}
+
+function formatDistance(distanceKm) {
+  const km = Number(distanceKm)
+  if (!Number.isFinite(km)) return '—'
+  if (km < 1) return `${Math.round(km * 1000)} м`
+  return `${km.toFixed(2)} км`
+}
+
+function getAgeInfo(generatedAt) {
+  const ts = Date.parse(generatedAt)
+  if (Number.isNaN(ts)) {
+    return { seconds: 0, text: '—', old: false }
   }
- }
- icons()
- if(focus) rows.querySelector('[aria-pressed=true]')?.focus()
+  const seconds = Math.max(0, Math.round((Date.now() - ts) / 1000))
+  const old = seconds >= 300
+  if (seconds < 60) {
+    return { seconds, text: `${seconds} сек назад`, old }
+  }
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) {
+    return { seconds, text: `${minutes} мин назад`, old }
+  }
+  const hours = Math.floor(minutes / 60)
+  return { seconds, text: `${hours} ч назад`, old }
 }
-function closeCard(){
- const id=selected
- selected=null
- render()
- rows.querySelector('[data-id="'+id+'"]')?.focus()
+
+/* API status & transport layer */
+const apiStatusEl = $('#api-status')
+const apiStatusTextEl = $('#api-status-text')
+const apiUpdatedEl = $('#api-updated')
+
+function setApiStatus(state, text) {
+  apiStatusEl.dataset.state = state
+  apiStatusTextEl.textContent = text
+  if (state === 'online') {
+    apiUpdatedEl.textContent = `Обновлено ${formatClock()}`
+  }
 }
-rows.onkeydown=e=>{
- const next={ArrowDown:'nextElementSibling',ArrowUp:'previousElementSibling'}[e.key]
- if(next){e.preventDefault();e.target[next]?.focus()}
+
+async function apiFetch(path, options = {}) {
+  try {
+    const res = await fetch(`/api${path}`, options)
+    const contentType = res.headers.get('content-type') || ''
+    const cache = res.headers.get('x-cache') || ''
+    const timing = res.headers.get('server-timing') || ''
+
+    let data = null
+    let rawText = ''
+    if (contentType.includes('application/json')) {
+      try {
+        data = await res.json()
+      } catch {
+        data = null
+      }
+    } else {
+      rawText = await res.text()
+    }
+
+    if (res.ok || (res.status >= 400 && res.status < 500)) {
+      setApiStatus('online', 'API · Онлайн')
+    } else {
+      setApiStatus('error', `API · Ошибка ${res.status}`)
+    }
+
+    if (!res.ok) {
+      const fallback =
+        res.status >= 500
+          ? 'Сервер или прокси API недоступен'
+          : res.statusText || 'Ошибка запроса'
+      const error =
+        (data && typeof data.error === 'string' && data.error) ||
+        (rawText.trim() ? rawText.trim().slice(0, 180) : fallback)
+      return { ok: false, status: res.status, data, error, cache, timing }
+    }
+
+    return { ok: true, status: res.status, data, error: null, cache, timing }
+  } catch {
+    setApiStatus('error', 'API · Недоступен')
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error: 'Нет соединения с API через прокси /api',
+      cache: '',
+      timing: '',
+    }
+  }
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&selected&&e.target!==search)closeCard()})
-search.oninput=()=>render()
-$('select').onchange=()=>render(true)
-function move(point){
- center=point
- $('#home span').textContent=point===origin?'Площадь Ленина':'Вернуть центр'
- $('#here').hidden=true
- render(true)
+
+function showBanner(el, type, html) {
+  el.className = `banner ${type}`
+  el.innerHTML = html
+  el.hidden = false
 }
-$('#home').onclick=()=>move(origin)
-$('#here').onclick=()=>move(map.getCenter())
-map.on('click',e=>move(e.latlng)).on('dragend',()=>$('#here').hidden=false)
-render(true)
+
+function hideBanner(el) {
+  el.hidden = true
+  el.innerHTML = ''
+}
+
+/* Tabs */
+const tabButtons = Array.from(document.querySelectorAll('[role="tab"]'))
+const tabPanels = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+let activeTabId = 'tab-fleet'
+let scheduleLoaded = false
+let symptomsLoaded = false
+
+function activateTab(tabId, { focus = false } = {}) {
+  activeTabId = tabId
+  for (const btn of tabButtons) {
+    const selected = btn.id === tabId
+    btn.setAttribute('aria-selected', String(selected))
+    btn.tabIndex = selected ? 0 : -1
+    if (selected && focus) btn.focus()
+  }
+  for (const panel of tabPanels) {
+    panel.hidden = panel.getAttribute('aria-labelledby') !== tabId
+  }
+
+  if (tabId === 'tab-fleet') {
+    requestAnimationFrame(() => map.invalidateSize())
+  } else if (tabId === 'tab-schedule' && !scheduleLoaded) {
+    scheduleLoaded = true
+    loadSchedule()
+  } else if (tabId === 'tab-inspections' && !symptomsLoaded) {
+    symptomsLoaded = true
+    loadSymptoms()
+  }
+}
+
+for (const btn of tabButtons) {
+  btn.addEventListener('click', () => activateTab(btn.id))
+  btn.addEventListener('keydown', e => {
+    const idx = tabButtons.indexOf(btn)
+    if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      activateTab(tabButtons[(idx + 1) % tabButtons.length].id, { focus: true })
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      activateTab(tabButtons[(idx - 1 + tabButtons.length) % tabButtons.length].id, { focus: true })
+    } else if (e.key === 'Home') {
+      e.preventDefault()
+      activateTab(tabButtons[0].id, { focus: true })
+    } else if (e.key === 'End') {
+      e.preventDefault()
+      activateTab(tabButtons[tabButtons.length - 1].id, { focus: true })
+    }
+  })
+}
+
+/* =========================
+   Tab 1: Fleet & Leaflet Map
+   ========================= */
+const map = L.map('map', {
+  zoomControl: false,
+  zoomSnap: 0.25,
+  zoomAnimation: false,
+}).setView(ORIGIN, 15)
+
+L.control
+  .zoom({ position: 'topright', zoomInTitle: 'Приблизить', zoomOutTitle: 'Отдалить' })
+  .addTo(map)
+
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+})
+  .on('loading', () => {
+    $('#tile-error').hidden = true
+  })
+  .on('tileerror', () => {
+    $('#tile-error').hidden = false
+  })
+  .addTo(map)
+
+L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map)
+
+const layer = L.layerGroup().addTo(map)
+const rowsEl = $('#rows')
+const cardEl = $('#vehicle-card')
+const filterEl = $('#fleet-filter')
+const radiusEl = $('#radius')
+const fleetErrorEl = $('#fleet-error')
+const overviewIdEl = $('#overview-id')
+
+let searchCenter = ORIGIN
+let nearbyItems = []
+let selectedVehicleId = null
+let selectedOverview = null
+let nearbySeq = 0
+let overviewSeq = 0
+
+const BUS_ICON = '<i data-lucide="bus-front" aria-hidden="true"></i>'
+const CLOCK_ICON = '<i data-lucide="clock" aria-hidden="true"></i>'
+const PIN_ICON = '<i data-lucide="map-pin" aria-hidden="true"></i>'
+
+function updateCenterLabel() {
+  $('#center-coords').textContent = `${searchCenter.lat.toFixed(4)}, ${searchCenter.lng.toFixed(4)}`
+  const isOrigin =
+    Math.abs(searchCenter.lat - ORIGIN.lat) < 1e-5 &&
+    Math.abs(searchCenter.lng - ORIGIN.lng) < 1e-5
+  $('#home span').textContent = isOrigin ? 'Площадь Ленина' : 'Вернуть центр'
+}
+
+function renderFleet({ fit = false, focus = false } = {}) {
+  const radiusKm = Number(radiusEl.value) || 1
+  const radiusMeters = radiusKm * 1000
+  const filterQuery = filterEl.value.trim()
+
+  layer.clearLayers()
+
+  const area = L.circle(searchCenter, {
+    radius: radiusMeters,
+    color: '#336bd0',
+    weight: 1.5,
+    dashArray: '6 6',
+    fillOpacity: 0.05,
+    interactive: false,
+  }).addTo(layer)
+
+  L.circleMarker(searchCenter, {
+    radius: 7,
+    weight: 3,
+    color: 'white',
+    fillOpacity: 1,
+    fillColor: '#165bcc',
+    interactive: false,
+  }).addTo(layer)
+
+  if (fit) {
+    map.fitBounds(area.getBounds(), { padding: [54, 66], animate: false })
+  }
+
+  const filtered = nearbyItems
+    .filter(item => !filterQuery || String(item.vehicle_id).includes(filterQuery))
+    .slice()
+    .sort((a, b) => a.distance_km - b.distance_km)
+
+  $('#count').textContent = String(filtered.length)
+  rowsEl.innerHTML = ''
+
+  if (!filtered.length) {
+    const emptyMsg = nearbyItems.length
+      ? 'По фильтру ID совпадений нет.'
+      : 'Свежих координат в радиусе нет. Увеличьте радиус, сдвиньте карту или обновите.'
+    rowsEl.innerHTML = `<p class="empty-list">${emptyMsg}</p>`
+  }
+
+  const renderedIds = new Set()
+
+  for (const item of filtered) {
+    const id = item.vehicle_id
+    renderedIds.add(id)
+    const active = id === selectedVehicleId
+    const age = getAgeInfo(item.generated_at)
+
+    const row = document.createElement('button')
+    row.type = 'button'
+    row.className = 'cols row'
+    row.dataset.id = String(id)
+    row.setAttribute('aria-pressed', String(active))
+    row.innerHTML = `
+      <b>${BUS_ICON}${esc(id)}</b>
+      <span>${esc(formatDistance(item.distance_km))}</span>
+      <span class="${age.old ? 'old' : ''}">${age.old ? CLOCK_ICON : ''}${esc(age.text)}</span>
+    `
+    rowsEl.append(row)
+
+    const pos = [item.latitude, item.longitude]
+    const marker = L.marker(pos, {
+      keyboard: false,
+      bubblingMouseEvents: false,
+      zIndexOffset: active ? 1000 : 0,
+      icon: L.divIcon({
+        className: 'pin',
+        iconSize: [0, 0],
+        html: `<div class="${active ? 'chosen' : ''}">${BUS_ICON}${esc(id)}${
+          age.old ? `<span>${CLOCK_ICON}${esc(age.text)}</span>` : ''
+        }</div>`,
+      }),
+    }).addTo(layer)
+
+    const selectVehicle = () => openVehicleOverview(id, { pan: true, focusRow: true })
+    row.addEventListener('click', selectVehicle)
+    marker.on('click', selectVehicle)
+
+    const setHover = on => marker.getElement()?.classList.toggle('hover', on)
+    row.addEventListener('mouseenter', () => setHover(true))
+    row.addEventListener('focus', () => setHover(true))
+    row.addEventListener('mouseleave', () => setHover(false))
+    row.addEventListener('blur', () => setHover(false))
+  }
+
+  // If an open overview card has a position outside the current nearby list, still show its pin
+  if (
+    selectedOverview &&
+    selectedOverview.vehicle &&
+    selectedOverview.position &&
+    !renderedIds.has(selectedOverview.vehicle.id)
+  ) {
+    const p = selectedOverview.position
+    const marker = L.marker([p.latitude, p.longitude], {
+      keyboard: false,
+      bubblingMouseEvents: false,
+      zIndexOffset: 1000,
+      icon: L.divIcon({
+        className: 'pin',
+        iconSize: [0, 0],
+        html: `<div class="chosen">${BUS_ICON}${esc(p.vehicle_id)}</div>`,
+      }),
+    }).addTo(layer)
+    marker.on('click', () => openVehicleOverview(p.vehicle_id, { pan: true }))
+  }
+
+  renderIcons()
+
+  if (focus && selectedVehicleId !== null) {
+    rowsEl.querySelector(`[data-id="${selectedVehicleId}"]`)?.focus()
+  }
+}
+
+async function loadNearby({ fit = false } = {}) {
+  const seq = ++nearbySeq
+  const radiusKm = Number(radiusEl.value) || 1
+  const params = new URLSearchParams({
+    latitude: searchCenter.lat.toFixed(6),
+    longitude: searchCenter.lng.toFixed(6),
+    radius_km: String(radiusKm),
+  })
+
+  hideBanner(fleetErrorEl)
+  const refreshButtons = [$('#fleet-refresh'), $('#map-refresh')]
+  refreshButtons.forEach(btn => {
+    btn.disabled = true
+  })
+
+  const res = await apiFetch(`/vehicles/nearby?${params.toString()}`)
+
+  refreshButtons.forEach(btn => {
+    btn.disabled = false
+  })
+
+  if (seq !== nearbySeq) return
+
+  if (!res.ok) {
+    nearbyItems = []
+    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
+    showBanner(fleetErrorEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
+    renderFleet({ fit })
+    return
+  }
+
+  nearbyItems = Array.isArray(res.data) ? res.data : []
+  renderFleet({ fit })
+}
+
+function renderCardHeader(kickerHtml) {
+  return `
+    <div class="card-top">
+      <div class="card-kicker">${kickerHtml}</div>
+      <button id="card-close" type="button" class="card-close" aria-label="Закрыть карточку">
+        <i data-lucide="x" aria-hidden="true"></i>
+      </button>
+    </div>
+  `
+}
+
+function bindCardClose() {
+  $('#card-close')?.addEventListener('click', closeVehicleCard)
+}
+
+async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } = {}) {
+  const id = Number(vehicleId)
+  if (!Number.isInteger(id) || id <= 0) {
+    cardEl.hidden = false
+    cardEl.innerHTML = `
+      ${renderCardHeader('<span>Карточка транспорта</span>')}
+      <div id="card-error" class="banner error" role="alert">Введите положительный числовой ID машины.</div>
+    `
+    bindCardClose()
+    renderIcons()
+    return
+  }
+
+  const seq = ++overviewSeq
+  selectedVehicleId = id
+  selectedOverview = null
+  overviewIdEl.value = String(id)
+
+  cardEl.hidden = false
+  cardEl.innerHTML = `
+    ${renderCardHeader(`<span>Загрузка карточки · ID ${esc(id)}…</span>`)}
+  `
+  bindCardClose()
+  renderFleet({ fit: false, focus: focusRow })
+
+  const res = await apiFetch(`/vehicles/${encodeURIComponent(id)}/overview`)
+  if (seq !== overviewSeq) return
+
+  if (!res.ok) {
+    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
+    cardEl.innerHTML = `
+      ${renderCardHeader(`<span>Карточка · ID ${esc(id)}</span>`)}
+      <div id="card-error" class="banner error" role="alert">
+        <span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>
+      </div>
+    `
+    bindCardClose()
+    renderIcons()
+    return
+  }
+
+  const overview = res.data
+  selectedOverview = overview
+  const v = overview.vehicle
+  const p = overview.position
+
+  const activePill = v.active
+    ? '<span class="pill ok">Активен</span>'
+    : '<span class="pill muted">Неактивен</span>'
+
+  let positionHtml = ''
+  if (p) {
+    const age = getAgeInfo(p.generated_at)
+    positionHtml = `
+      <div class="pos-block">
+        <div class="pos-line">
+          ${PIN_ICON}
+          <span class="mono">${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}</span>
+        </div>
+        <div class="pos-meta">
+          Время: ${esc(formatTimestamp(p.generated_at))} (${esc(age.text)}) · Ревизия #${esc(p.revision)}
+        </div>
+      </div>
+    `
+    if (pan && Math.abs(p.latitude) <= 85) {
+      map.panInside([p.latitude, p.longitude], { padding: [88, 98], animate: false })
+    }
+  } else {
+    positionHtml = `
+      <div class="pos-block missing" data-position="null">
+        <div class="pos-line">
+          ${CLOCK_ICON}
+          <span>Свежей координаты нет (<code>position = null</code>)</span>
+        </div>
+        <div class="pos-meta">Позиция отсутствует в кэше или старше 5 минут.</div>
+      </div>
+    `
+  }
+
+  cardEl.innerHTML = `
+    ${renderCardHeader(`<span>${esc(transportKindLabel(v.transport_kind))} · ID ${esc(v.id)}</span>${activePill}`)}
+    <h2>${esc(v.registration_no)}</h2>
+    ${positionHtml}
+    <div class="spec">
+      <div>Вместимость<b>${esc(v.capacity)} мест</b></div>
+      <div>Допуск до<b>${esc(formatDate(v.admitted_until))}</b></div>
+      <div>Тип транспорта<b>${esc(v.transport_kind)}</b></div>
+      <div>Статус в парке<b>${v.active ? 'Активен' : 'Неактивен'}</b></div>
+    </div>
+  `
+  bindCardClose()
+  renderFleet({ fit: false, focus: focusRow })
+}
+
+function closeVehicleCard() {
+  const prevId = selectedVehicleId
+  selectedVehicleId = null
+  selectedOverview = null
+  cardEl.hidden = true
+  cardEl.innerHTML = ''
+  renderFleet({ fit: false })
+  if (prevId !== null) {
+    rowsEl.querySelector(`[data-id="${prevId}"]`)?.focus()
+  }
+}
+
+function moveCenter(latLng) {
+  searchCenter = L.latLng(latLng.lat, latLng.lng)
+  $('#here').hidden = true
+  updateCenterLabel()
+  loadNearby({ fit: true })
+}
+
+$('#home').addEventListener('click', () => moveCenter(ORIGIN))
+$('#here').addEventListener('click', () => moveCenter(map.getCenter()))
+$('#fleet-refresh').addEventListener('click', () => loadNearby({ fit: false }))
+$('#map-refresh').addEventListener('click', () => loadNearby({ fit: false }))
+radiusEl.addEventListener('change', () => loadNearby({ fit: true }))
+filterEl.addEventListener('input', () => renderFleet({ fit: false }))
+
+$('#overview-form').addEventListener('submit', e => {
+  e.preventDefault()
+  openVehicleOverview(overviewIdEl.value.trim(), { pan: true })
+})
+
+map.on('click', e => moveCenter(e.latlng))
+map.on('dragend', () => {
+  $('#here').hidden = false
+})
+
+rowsEl.addEventListener('keydown', e => {
+  const nextProp = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key]
+  if (nextProp) {
+    e.preventDefault()
+    e.target[nextProp]?.focus()
+  }
+})
+
+document.addEventListener('keydown', e => {
+  if (
+    e.key === 'Escape' &&
+    activeTabId === 'tab-fleet' &&
+    selectedVehicleId !== null &&
+    e.target !== filterEl &&
+    e.target !== overviewIdEl
+  ) {
+    closeVehicleCard()
+  }
+})
+
+/* =========================
+   Tab 2: Schedule & Release
+   ========================= */
+const scheduleFormEl = $('#schedule-form')
+const scheduleStartEl = $('#schedule-start')
+const scheduleEndEl = $('#schedule-end')
+const scheduleSubmitEl = $('#schedule-submit')
+const scheduleCacheEl = $('#schedule-cache')
+const scheduleTimingEl = $('#schedule-timing')
+const scheduleSeqEl = $('#schedule-seq')
+const scheduleErrorEl = $('#schedule-error')
+const scheduleTbodyEl = $('#schedule-tbody')
+const scheduleStaleHintEl = $('#schedule-stale-hint')
+const scheduleStaleTextEl = $('#schedule-stale-text')
+
+let scheduleRequestCount = 0
+
+async function loadSchedule() {
+  const start = scheduleStartEl.value.trim()
+  const end = scheduleEndEl.value.trim()
+  const params = new URLSearchParams({ start, end })
+
+  scheduleSubmitEl.disabled = true
+  hideBanner(scheduleErrorEl)
+
+  const res = await apiFetch(`/reports/schedule?${params.toString()}`)
+  scheduleSubmitEl.disabled = false
+
+  scheduleRequestCount += 1
+  scheduleSeqEl.hidden = false
+  scheduleSeqEl.textContent = `Запрос #${scheduleRequestCount} · ${formatClock()}`
+
+  scheduleCacheEl.dataset.cache = res.cache || ''
+  scheduleCacheEl.textContent = `X-Cache: ${res.cache || '—'}`
+  scheduleTimingEl.textContent = `Server-Timing: ${res.timing || '—'}`
+
+  if (!res.ok) {
+    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
+    showBanner(scheduleErrorEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
+    return
+  }
+
+  scheduleStaleHintEl.hidden = true
+  const rows = Array.isArray(res.data) ? res.data : []
+
+  if (!rows.length) {
+    scheduleTbodyEl.innerHTML =
+      '<tr><td colspan="9" class="empty-cell">За выбранный период рейсов не найдено.</td></tr>'
+    return
+  }
+
+  scheduleTbodyEl.innerHTML = rows
+    .map(r => {
+      const pct =
+        r.percent_on_time === null || r.percent_on_time === undefined
+          ? '—'
+          : `${Number(r.percent_on_time).toFixed(1)}%`
+      const pendingClass = r.pending_trips > 0 ? 'num pending-hot' : 'num'
+      return `
+        <tr>
+          <td><span class="route-cell"><b>${esc(r.number)}</b><small>#${esc(r.route_id)}</small></span></td>
+          <td class="num">${esc(r.planned_trips)}</td>
+          <td class="num">${esc(r.done_trips)}</td>
+          <td class="num">${esc(r.failed_trips)}</td>
+          <td class="num">${esc(r.review_trips)}</td>
+          <td class="${pendingClass}">${esc(r.pending_trips)}</td>
+          <td class="num">${esc(r.unreleased_trips)}</td>
+          <td class="num">${esc(pct)}</td>
+          <td class="num">${esc(r.unreliable_points)}</td>
+        </tr>
+      `
+    })
+    .join('')
+}
+
+scheduleFormEl.addEventListener('submit', e => {
+  e.preventDefault()
+  loadSchedule()
+})
+
+$('#schedule-refresh-after-release').addEventListener('click', () => {
+  loadSchedule()
+})
+
+const releaseFormEl = $('#release-form')
+const releaseDutyIdEl = $('#release-duty-id')
+const releaseActorIdEl = $('#release-actor-id')
+const releaseAtTimeEl = $('#release-at-time')
+const releaseSubmitEl = $('#release-submit')
+const releaseResultEl = $('#release-result')
+
+releaseFormEl.addEventListener('submit', async e => {
+  e.preventDefault()
+
+  const dutyIdRaw = releaseDutyIdEl.value.trim()
+  const actorIdRaw = releaseActorIdEl.value.trim()
+  const atTime = releaseAtTimeEl.value.trim()
+
+  if (!dutyIdRaw || !actorIdRaw || !atTime) {
+    showBanner(
+      releaseResultEl,
+      'error',
+      '<span>Заполните <code>duty_id</code>, <code>actor_id</code> и <code>at_time</code>.</span>'
+    )
+    return
+  }
+
+  releaseSubmitEl.disabled = true
+  hideBanner(releaseResultEl)
+
+  const res = await apiFetch(`/duties/${encodeURIComponent(dutyIdRaw)}/release`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      actor_id: Number(actorIdRaw),
+      at_time: atTime,
+    }),
+  })
+
+  releaseSubmitEl.disabled = false
+
+  if (!res.ok) {
+    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
+    showBanner(releaseResultEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
+    return
+  }
+
+  showBanner(
+    releaseResultEl,
+    'success',
+    `<span><b>HTTP ${res.status}</b> · Наряд #${esc(res.data.duty_id)} выпущен · статус <code>${esc(res.data.status)}</code></span>`
+  )
+
+  scheduleStaleTextEl.textContent = `Наряд #${res.data.duty_id} переведён в ${res.data.status} — повторите расписание, чтобы увидеть смену версии (X-Cache: MISS) и pending_trips.`
+  scheduleStaleHintEl.hidden = false
+})
+
+/* =========================
+   Tab 3: Inspections & Symptoms
+   ========================= */
+const inspFormEl = $('#inspection-form')
+const inspDeviceIdEl = $('#insp-device-id')
+const inspStepEl = $('#insp-step')
+const inspProcedureIdEl = $('#insp-procedure-id')
+const inspObservedAtEl = $('#insp-observed-at')
+const inspOutcomeEl = $('#insp-outcome')
+const inspSymptomIdsEl = $('#insp-symptom-ids')
+const inspSubmitEl = $('#inspection-submit')
+const inspResultEl = $('#inspection-result')
+
+const symptomsFormEl = $('#symptoms-form')
+const symptomsDeviceIdEl = $('#symptoms-device-id')
+const symptomsSubmitEl = $('#symptoms-submit')
+const symptomsClearEl = $('#symptoms-clear')
+const symptomsCountEl = $('#symptoms-count')
+const symptomsTimingEl = $('#symptoms-timing')
+const symptomsErrorEl = $('#symptoms-error')
+const symptomsTbodyEl = $('#symptoms-tbody')
+
+function syncSymptomsInputState() {
+  const isPass = inspOutcomeEl.value === 'pass'
+  inspSymptomIdsEl.disabled = isPass
+}
+
+inspOutcomeEl.addEventListener('change', syncSymptomsInputState)
+syncSymptomsInputState()
+
+async function loadSymptoms() {
+  const deviceRaw = symptomsDeviceIdEl.value.trim()
+  const query = deviceRaw ? `?${new URLSearchParams({ deviceId: deviceRaw }).toString()}` : ''
+
+  symptomsSubmitEl.disabled = true
+  hideBanner(symptomsErrorEl)
+
+  const res = await apiFetch(`/reports/inspection-symptoms${query}`)
+  symptomsSubmitEl.disabled = false
+  symptomsTimingEl.textContent = `Server-Timing: ${res.timing || '—'}`
+
+  if (!res.ok) {
+    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
+    showBanner(symptomsErrorEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
+    return
+  }
+
+  const rows = Array.isArray(res.data) ? res.data : []
+  symptomsCountEl.textContent = `Записей: ${rows.length}`
+
+  if (!rows.length) {
+    const scope = deviceRaw ? `для прибора ${esc(deviceRaw)}` : 'по всем приборам'
+    symptomsTbodyEl.innerHTML = `<tr><td colspan="3" class="empty-cell">Симптомов неисправностей ${scope} пока нет.</td></tr>`
+    return
+  }
+
+  symptomsTbodyEl.innerHTML = rows
+    .map(
+      row => `
+      <tr>
+        <td><b>${esc(row.label)}</b></td>
+        <td class="num">${esc(row.count)}</td>
+        <td class="mono">${esc(row.symptomId)}</td>
+      </tr>
+    `
+    )
+    .join('')
+}
+
+symptomsFormEl.addEventListener('submit', e => {
+  e.preventDefault()
+  loadSymptoms()
+})
+
+symptomsClearEl.addEventListener('click', () => {
+  symptomsDeviceIdEl.value = ''
+  loadSymptoms()
+})
+
+inspFormEl.addEventListener('submit', async e => {
+  e.preventDefault()
+
+  const deviceIdRaw = inspDeviceIdEl.value.trim()
+  const procedureId = inspProcedureIdEl.value.trim()
+  const observedAt = inspObservedAtEl.value.trim()
+  const step = inspStepEl.value.trim()
+  const outcome = inspOutcomeEl.value
+  const symptomIds =
+    outcome === 'pass'
+      ? []
+      : inspSymptomIdsEl.value
+          .split(/[\s,;]+/)
+          .map(s => s.trim())
+          .filter(Boolean)
+
+  if (!deviceIdRaw || !procedureId || !observedAt || !step) {
+    showBanner(
+      inspResultEl,
+      'error',
+      '<span>Заполните обязательные поля осмотра: <code>deviceId</code>, <code>procedureId</code>, <code>observedAt</code> и <code>step</code>.</span>'
+    )
+    return
+  }
+
+  inspSubmitEl.disabled = true
+  hideBanner(inspResultEl)
+
+  const payload = {
+    deviceId: Number(deviceIdRaw),
+    procedureId,
+    observedAt,
+    findings: [
+      {
+        step,
+        outcome,
+        symptomIds,
+      },
+    ],
+  }
+
+  const res = await apiFetch('/inspections', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+  inspSubmitEl.disabled = false
+
+  if (!res.ok) {
+    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
+    showBanner(inspResultEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
+    return
+  }
+
+  showBanner(
+    inspResultEl,
+    'success',
+    `<span><b>HTTP ${res.status}</b> · Осмотр сохранён · <code>id = ${esc(res.data.id)}</code></span>`
+  )
+
+  loadSymptoms()
+})
+
+/* Initial boot */
+renderIcons()
+updateCenterLabel()
+loadNearby({ fit: true })

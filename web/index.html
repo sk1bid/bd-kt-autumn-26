@@ -1,19 +1,287 @@
 <!doctype html>
-<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Диспетчерская · Новосибирск</title>
-<header><i data-lucide="bus-front"></i><b>Диспетчерская</b><span>Новосибирск</span><strong>Демо</strong><span>Снимок · 5 дек 2026, 10:24</span></header>
-<main>
-<aside>
-<section><h1>Автобусы рядом <small id="count"></small></h1>
-<label><i data-lucide="search"></i><input type="search" aria-label="Поиск по ID в радиусе" placeholder="Поиск по ID в радиусе"></label></section>
-<div class="cols captions"><span>ID машины</span><span>Расстояние</span><span>Координата</span></div>
-<div id="rows"></div>
-<article hidden aria-live="polite"></article>
-</aside>
-<div class="canvas">
-<div id="map" aria-label="Карта Новосибирска"></div>
-<div class="tools"><button id="home" title="Вернуться к площади Ленина"><i data-lucide="locate-fixed"></i><span>Площадь Ленина</span></button><select aria-label="Радиус поиска"><option value="500">500 м</option><option value="1000" selected>1 км</option><option value="2000">2 км</option></select></div>
-<button id="here" hidden>Искать здесь</button>
-<div class="key"><i data-lucide="clock"></i> Координате от 5 мин</div>
-<output hidden>Подложка карты недоступна</output>
-</div>
-</main><script type="module" src="/main.js"></script></html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Диспетчерская · Новосибирск</title>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <i data-lucide="bus-front" aria-hidden="true"></i>
+      <b>Диспетчерская</b>
+      <span class="city">Новосибирск</span>
+    </div>
+
+    <nav class="tabs" role="tablist" aria-label="Разделы диспетчерской">
+      <button id="tab-fleet" type="button" role="tab" aria-selected="true" aria-controls="panel-fleet" tabindex="0">Карта и парк</button>
+      <button id="tab-schedule" type="button" role="tab" aria-selected="false" aria-controls="panel-schedule" tabindex="-1">Расписание и выпуск</button>
+      <button id="tab-inspections" type="button" role="tab" aria-selected="false" aria-controls="panel-inspections" tabindex="-1">Осмотры</button>
+    </nav>
+
+    <div class="header-meta">
+      <div id="api-status" class="status-badge" data-state="loading" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="api-status-text">API · Подключение…</span>
+      </div>
+      <span id="api-updated" class="updated-time" title="Последний ответ API"></span>
+    </div>
+  </header>
+
+  <main>
+    <section id="panel-fleet" class="tab-panel fleet-layout" role="tabpanel" aria-labelledby="tab-fleet">
+      <aside class="fleet-sidebar">
+        <section class="fleet-controls">
+          <div class="section-head">
+            <h1>Транспорт рядом <small id="count">0</small></h1>
+            <button id="fleet-refresh" type="button" class="btn-ghost" title="Обновить список транспорта">
+              <i data-lucide="refresh-cw" aria-hidden="true"></i>
+              <span>Обновить</span>
+            </button>
+          </div>
+
+          <label class="search-box">
+            <i data-lucide="search" aria-hidden="true"></i>
+            <input id="fleet-filter" type="search" aria-label="Фильтр по ID в радиусе" placeholder="Фильтр по ID в списке">
+          </label>
+
+          <form id="overview-form" class="inline-form" novalidate>
+            <label class="sr-only" for="overview-id">Открыть карточку машины по ID</label>
+            <input id="overview-id" type="number" min="1" step="1" inputmode="numeric" placeholder="Карточка по ID (напр. 1, 3, 999)">
+            <button id="overview-open" type="submit" class="btn-secondary">Открыть</button>
+          </form>
+
+          <div id="fleet-error" class="banner error" role="alert" hidden></div>
+        </section>
+
+        <div class="cols captions">
+          <span>ID машины</span>
+          <span>Расстояние</span>
+          <span>Координата</span>
+        </div>
+
+        <div id="rows" aria-label="Список машин в радиусе"></div>
+
+        <article id="vehicle-card" hidden aria-live="polite"></article>
+      </aside>
+
+      <div class="canvas">
+        <div id="map" aria-label="Карта Новосибирска"></div>
+        <div class="tools">
+          <button id="home" type="button" title="Вернуться к площади Ленина">
+            <i data-lucide="locate-fixed" aria-hidden="true"></i>
+            <span>Площадь Ленина</span>
+          </button>
+          <select id="radius" aria-label="Радиус поиска">
+            <option value="0.5">500 м</option>
+            <option value="1" selected>1 км</option>
+            <option value="2">2 км</option>
+            <option value="5">5 км</option>
+          </select>
+          <button id="map-refresh" type="button" title="Обновить позиции" aria-label="Обновить позиции">
+            <i data-lucide="refresh-cw" aria-hidden="true"></i>
+          </button>
+        </div>
+        <button id="here" type="button" hidden>Искать здесь</button>
+        <div class="key">
+          <i data-lucide="clock" aria-hidden="true"></i>
+          <span id="center-coords">55.0302, 82.9204</span> · свежие (&lt; 5 мин)
+        </div>
+        <output id="tile-error" hidden>Подложка карты недоступна</output>
+      </div>
+    </section>
+
+    <section id="panel-schedule" class="tab-panel workspace" role="tabpanel" aria-labelledby="tab-schedule" hidden>
+      <div class="split-grid schedule-grid">
+        <section class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h1>Отчёт по расписанию</h1>
+              <p class="subtitle">Сводка по маршрутам за период <code>[start, end)</code> · <code>GET /reports/schedule</code></p>
+            </div>
+            <div id="schedule-meta" class="meta-pills" aria-live="polite">
+              <span id="schedule-cache" class="cache-badge" data-cache="">X-Cache: —</span>
+              <span id="schedule-timing" class="meta-pill">Server-Timing: —</span>
+              <span id="schedule-seq" class="meta-pill" hidden></span>
+            </div>
+          </div>
+
+          <form id="schedule-form" class="toolbar-form" novalidate>
+            <div class="field">
+              <label for="schedule-start">Начало периода (ISO-8601)</label>
+              <input id="schedule-start" type="text" class="mono" value="2026-09-22T00:00:00Z" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="schedule-end">Конец периода (ISO-8601)</label>
+              <input id="schedule-end" type="text" class="mono" value="2026-09-23T00:00:00Z" autocomplete="off">
+            </div>
+            <button id="schedule-submit" type="submit" class="btn-primary">
+              <i data-lucide="refresh-cw" aria-hidden="true"></i>
+              <span>Загрузить расписание</span>
+            </button>
+          </form>
+
+          <div id="schedule-stale-hint" class="banner info" role="status" hidden>
+            <span id="schedule-stale-text"></span>
+            <button id="schedule-refresh-after-release" type="button" class="btn-secondary btn-sm">Повторить расписание</button>
+          </div>
+
+          <div id="schedule-error" class="banner error" role="alert" hidden></div>
+
+          <div class="table-wrap">
+            <table id="schedule-table" class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Маршрут</th>
+                  <th scope="col" class="num">План</th>
+                  <th scope="col" class="num">Выполнено</th>
+                  <th scope="col" class="num">Срывы</th>
+                  <th scope="col" class="num">На проверке</th>
+                  <th scope="col" class="num">Ожидают</th>
+                  <th scope="col" class="num">Не выпущено</th>
+                  <th scope="col" class="num">Вовремя, %</th>
+                  <th scope="col" class="num">Ненадёжных точек</th>
+                </tr>
+              </thead>
+              <tbody id="schedule-tbody">
+                <tr><td colspan="9" class="empty-cell">Нажмите «Загрузить расписание»</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h2>Выпуск наряда на линию</h2>
+              <p class="subtitle"><code>POST /duties/{id}/release</code></p>
+            </div>
+          </div>
+
+          <form id="release-form" class="stack-form" novalidate>
+            <div class="field">
+              <label for="release-duty-id">ID наряда (<code>duty_id</code>)</label>
+              <input id="release-duty-id" type="number" min="1" step="1" value="1">
+            </div>
+            <div class="field">
+              <label for="release-actor-id">ID диспетчера (<code>actor_id</code>)</label>
+              <input id="release-actor-id" type="number" min="1" step="1" value="2">
+            </div>
+            <div class="field">
+              <label for="release-at-time">Время выпуска (<code>at_time</code>)</label>
+              <input id="release-at-time" type="text" class="mono" value="2026-09-22T09:00:00+07:00" autocomplete="off">
+            </div>
+            <button id="release-submit" type="submit" class="btn-primary">
+              <i data-lucide="send" aria-hidden="true"></i>
+              <span>Выпустить наряд</span>
+            </button>
+          </form>
+
+          <div id="release-result" class="banner" aria-live="polite" hidden></div>
+        </section>
+      </div>
+    </section>
+
+    <section id="panel-inspections" class="tab-panel workspace" role="tabpanel" aria-labelledby="tab-inspections" hidden>
+      <div class="split-grid inspections-grid">
+        <section class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h1>Запись осмотра</h1>
+              <p class="subtitle"><code>POST /inspections</code> · сохранение акта осмотра в MongoDB</p>
+            </div>
+          </div>
+
+          <form id="inspection-form" class="stack-form" novalidate>
+            <div class="field-row">
+              <div class="field">
+                <label for="insp-device-id">ID прибора (<code>deviceId</code>)</label>
+                <input id="insp-device-id" type="number" min="1" step="1" value="42">
+              </div>
+              <div class="field">
+                <label for="insp-step">Шаг (<code>step</code>)</label>
+                <input id="insp-step" type="text" value="ping" autocomplete="off">
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="insp-procedure-id">ID процедуры (<code>procedureId</code>)</label>
+              <input id="insp-procedure-id" type="text" class="mono" value="000000000000000000000001" autocomplete="off">
+            </div>
+
+            <div class="field">
+              <label for="insp-observed-at">Время осмотра (<code>observedAt</code>)</label>
+              <input id="insp-observed-at" type="text" class="mono" value="2026-09-22T09:00:00+07:00" autocomplete="off">
+            </div>
+
+            <div class="field">
+              <label for="insp-outcome">Исход шага (<code>outcome</code>)</label>
+              <select id="insp-outcome">
+                <option value="fault" selected>Неисправность (fault)</option>
+                <option value="pass">Исправно (pass)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="insp-symptom-ids">ID симптомов (<code>symptomIds</code>, через запятую)</label>
+              <input id="insp-symptom-ids" type="text" class="mono" value="000000000000000000000002" autocomplete="off">
+              <small id="insp-symptoms-hint" class="field-hint">При исходе <code>pass</code> в запрос передаётся пустой массив <code>[]</code>.</small>
+            </div>
+
+            <button id="inspection-submit" type="submit" class="btn-primary">
+              <i data-lucide="clipboard-check" aria-hidden="true"></i>
+              <span>Записать осмотр</span>
+            </button>
+          </form>
+
+          <div id="inspection-result" class="banner" aria-live="polite" hidden></div>
+        </section>
+
+        <section class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h2>Симптомы осмотров</h2>
+              <p class="subtitle"><code>GET /reports/inspection-symptoms</code></p>
+            </div>
+            <div id="symptoms-meta" class="meta-pills" aria-live="polite">
+              <span id="symptoms-count" class="meta-pill">Записей: —</span>
+              <span id="symptoms-timing" class="meta-pill">Server-Timing: —</span>
+            </div>
+          </div>
+
+          <form id="symptoms-form" class="toolbar-form" novalidate>
+            <div class="field">
+              <label for="symptoms-device-id">Фильтр по <code>deviceId</code> (пусто — все приборы)</label>
+              <input id="symptoms-device-id" type="number" min="1" step="1" value="42" placeholder="Все приборы">
+            </div>
+            <button id="symptoms-submit" type="submit" class="btn-primary">
+              <i data-lucide="refresh-cw" aria-hidden="true"></i>
+              <span>Показать</span>
+            </button>
+            <button id="symptoms-clear" type="button" class="btn-secondary">Все приборы</button>
+          </form>
+
+          <div id="symptoms-error" class="banner error" role="alert" hidden></div>
+
+          <div class="table-wrap">
+            <table id="symptoms-table" class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Симптом</th>
+                  <th scope="col" class="num">Упоминаний</th>
+                  <th scope="col">ID симптома</th>
+                </tr>
+              </thead>
+              <tbody id="symptoms-tbody">
+                <tr><td colspan="3" class="empty-cell">Откройте вкладку или нажмите «Показать»</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

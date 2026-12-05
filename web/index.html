@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Диспетчерская · Новосибирск</title>
+<header><i data-lucide="bus-front"></i><b>Диспетчерская</b><span>Новосибирск</span><strong>Демо</strong><span>Снимок · 5 дек 2026, 10:24</span></header>
+<main>
+<aside>
+<section><h1>Автобусы рядом <small id="count"></small></h1>
+<label><i data-lucide="search"></i><input type="search" aria-label="Поиск по ID в радиусе" placeholder="Поиск по ID в радиусе"></label></section>
+<div class="cols captions"><span>ID машины</span><span>Расстояние</span><span>Координата</span></div>
+<div id="rows"></div>
+<article hidden aria-live="polite"></article>
+</aside>
+<div class="canvas">
+<div id="map" aria-label="Карта Новосибирска"></div>
+<div class="tools"><button id="home" title="Вернуться к площади Ленина"><i data-lucide="locate-fixed"></i><span>Площадь Ленина</span></button><select aria-label="Радиус поиска"><option value="500">500 м</option><option value="1000" selected>1 км</option><option value="2000">2 км</option></select></div>
+<button id="here" hidden>Искать здесь</button>
+<div class="key"><i data-lucide="clock"></i> Координате от 5 мин</div>
+<output hidden>Подложка карты недоступна</output>
+</div>
+</main><script type="module" src="/main.js"></script></html>

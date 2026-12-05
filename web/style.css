@@ -1,0 +1,58 @@
+*{box-sizing:border-box}
+body{margin:0;color:#172536;font:15px 'Golos Text Variable',sans-serif;font-variant-numeric:tabular-nums;--blue:#175cd3;--line:#dde2e9;--gray:#546275}
+button,input,select{font:inherit;color:inherit;background:white;border:none}
+button,select{cursor:pointer}
+button:hover,select:hover{background:#f0f4fa}
+:focus-visible{outline:3px solid var(--blue);outline-offset:-3px}
+svg.lucide{width:19px;height:19px;vertical-align:middle;stroke-width:1.8}
+header,label,.stamp,.tools,.key,.row b,.pin div,.pin span{display:flex;align-items:center;gap:9px}
+header{height:56px;padding:0 24px;border-bottom:1px solid var(--line)}
+header svg.lucide{width:27px;height:27px;color:var(--blue)}
+header b{font-size:18px}
+header span,article,.captions{color:var(--gray);font-size:14px}
+header span:first-of-type{border-left:1px solid var(--line);padding-left:16px;margin-left:8px}
+header strong{margin-left:auto;color:#184f9b;background:#e8f1ff;padding:4px 10px;border-radius:6px;font-size:13px}
+main{display:grid;grid-template-columns:410px 1fr;height:calc(100dvh - 56px)}
+aside{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+section,article{padding:22px 24px}
+h1,h2{margin:0 0 16px;font-size:25px;letter-spacing:-.6px}
+h1 small{color:#66778b;font-size:18px;font-weight:500}
+label{background:#f1f4f7;padding:0 12px;border-radius:9px;height:40px;color:var(--gray)}
+input{background:transparent;width:100%;outline:none}
+label:focus-within{outline:2px solid var(--blue)}
+.cols{display:grid;grid-template-columns:1fr 1fr 1.35fr;text-align:right;align-items:center;padding:0 24px}
+.captions{font-size:13px;padding-bottom:10px}
+.captions span:first-child{text-align:left}
+#rows{overflow:auto;flex:1;min-height:95px}
+p{padding:0 24px}
+.row{width:100%;height:clamp(46px,6.6vh,60px);border-top:1px solid #e9edf2}
+.row b{font-size:17px}
+.row b svg{color:#536982}
+.row:last-child{border-bottom:1px solid #e9edf2}
+.row[aria-pressed=true]{background:#e5efff;color:#114da9;box-shadow:inset 4px 0 var(--blue)}
+.row[aria-pressed=true] svg{color:inherit}
+.old,.key svg{color:#934700}
+.old svg,.pin span svg{width:16px;height:16px;margin-right:4px}
+article{border-top:1px solid #cdd6e2;background:#f8fafc}
+article button{float:right;background:transparent;width:34px;height:34px;border-radius:8px}
+h2{color:#172536;margin:5px 0 14px;letter-spacing:.2px}
+h2 small{border-left:1px solid #bac5d2;padding-left:9px;font-size:18px}
+.stamp{gap:6px;font-weight:500}
+.spec{display:grid;grid-template-columns:1fr 1fr;margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+.spec b{display:block;color:#172536;margin-top:5px;font-weight:600}
+.canvas{position:relative;isolation:isolate}
+#map{position:absolute;inset:0;z-index:0;font:inherit;background:#e8edf1}
+.tools,.key,#here,output,.leaflet-control-zoom{position:absolute;background:white;border-radius:10px;box-shadow:0 2px 10px #182e5133;overflow:hidden}
+.tools{top:20px;left:20px;gap:0}
+.tools button,.tools select,#here{height:42px;padding:0 15px;font-weight:500}
+.tools svg{color:var(--blue);margin-right:8px}
+.tools select{border-left:1px solid var(--line);margin-right:8px}
+.key,output{bottom:20px;left:20px;padding:10px 14px;font-size:13px}
+output{bottom:70px}
+#here{top:76px;left:50%;transform:translateX(-50%);color:var(--blue)}
+.leaflet-control-zoom{position:relative;border:none!important;margin:20px!important}
+.pin div{position:absolute;transform:translate(-50%,-100%);background:white;color:#213751;border:2px solid white;box-shadow:0 2px 9px #17253655;border-radius:9px;padding:6px 9px;gap:5px;font-weight:650;white-space:nowrap;margin-top:-5px}
+.pin div:after{content:"";position:absolute;bottom:-6px;left:calc(50% - 5px);width:10px;height:10px;transform:rotate(45deg);background:inherit}
+.pin .chosen,.pin.hover div,.pin:hover div{background:var(--blue);color:white}
+.pin span{background:#ffebc6;color:#783900;border-radius:5px;padding:3px 6px;gap:0;font-size:13px}
+@media(max-width:800px){main{display:flex;flex-direction:column-reverse;height:auto}.canvas{height:55vh}header span{display:none}#rows{flex:auto;max-height:185px}.cols{padding-inline:12px;font-size:13px}.tools{left:6px}.tools button,.tools select{padding:0 7px}}

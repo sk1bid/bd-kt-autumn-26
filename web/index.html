@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
   <title>Диспетчерская · Новосибирск</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a58ca'/%3E%3Cpath d='M9 11a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v9a2 2 0 0 1-2 2h-1v2h-2v-2h-4v2h-2v-2h-1a2 2 0 0 1-2-2v-9zm2.5 1v4h9v-4h-9zm1.5 6.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm6 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2z' fill='%23fff'/%3E%3C/svg%3E">
 </head>
-<body>
+<body data-inspector="false">
   <header>
     <div class="brand">
       <span class="brand-mark" aria-hidden="true">
@@ -18,54 +19,58 @@
 
     <nav class="tabs" role="tablist" aria-label="Разделы диспетчерской">
       <button id="tab-fleet" type="button" role="tab" aria-selected="true" aria-controls="panel-fleet" tabindex="0">Карта и парк</button>
-      <button id="tab-schedule" type="button" role="tab" aria-selected="false" aria-controls="panel-schedule" tabindex="-1">Расписание и выпуск</button>
+      <button id="tab-schedule" type="button" role="tab" aria-selected="false" aria-controls="panel-schedule" tabindex="-1">Расписание</button>
       <button id="tab-inspections" type="button" role="tab" aria-selected="false" aria-controls="panel-inspections" tabindex="-1">Осмотры</button>
     </nav>
 
-    <div class="header-meta">
-      <div id="api-status" class="status-badge" data-state="loading" aria-live="polite">
-        <span class="dot" aria-hidden="true"></span>
-        <span id="api-status-text">API · Подключение…</span>
-      </div>
-      <span id="api-updated" class="updated-time" title="Последний ответ API"></span>
+    <div class="header-actions">
+      <button id="conn-alert" type="button" class="conn-alert" hidden aria-live="polite" title="Повторить подключение">
+        <i data-lucide="alert-triangle" aria-hidden="true"></i>
+        <span id="conn-alert-text">Нет связи с сервером</span>
+      </button>
+
+      <button id="inspector-toggle" type="button" class="inspector-btn" aria-pressed="false" title="Показать технические заголовки, HTTP-коды и ID">
+        <i data-lucide="sliders-horizontal" aria-hidden="true"></i>
+        <span>Инспектор</span>
+      </button>
     </div>
   </header>
 
   <main>
+    <!-- TAB 1: FLEET & MAP -->
     <section id="panel-fleet" class="tab-panel fleet-layout" role="tabpanel" aria-labelledby="tab-fleet">
-      <aside class="fleet-sidebar">
-        <section class="fleet-controls">
-          <div class="section-head">
-            <h1>Транспорт рядом <span id="count" class="count-pill">0</span></h1>
-            <button id="fleet-refresh" type="button" class="btn-ghost" title="Обновить список транспорта">
-              <i data-lucide="refresh-cw" aria-hidden="true"></i>
-              <span>Обновить</span>
-            </button>
+      <aside class="fleet-sidebar" aria-label="Транспорт и карточка машины">
+        <!-- Master list view -->
+        <div id="fleet-master" class="sidebar-pane">
+          <div class="fleet-controls">
+            <div class="section-head">
+              <h1>Транспорт рядом <span id="count" class="count-pill">0</span></h1>
+              <button id="fleet-refresh" type="button" class="btn-ghost" title="Обновить позиции транспорта">
+                <i data-lucide="refresh-cw" aria-hidden="true"></i>
+                <span>Обновить</span>
+              </button>
+            </div>
+
+            <form id="fleet-search-form" class="search-box" role="search" novalidate>
+              <i data-lucide="search" aria-hidden="true"></i>
+              <label class="sr-only" for="fleet-search">Поиск машины по ID</label>
+              <input id="fleet-search" type="search" inputmode="numeric" autocomplete="off" placeholder="Поиск машины по ID (напр. 1, 3)">
+            </form>
+
+            <div id="fleet-error" class="banner error" role="alert" hidden></div>
           </div>
 
-          <label class="search-box">
-            <i data-lucide="search" aria-hidden="true"></i>
-            <input id="fleet-filter" type="search" aria-label="Фильтр по ID в радиусе" placeholder="Фильтр по ID в списке">
-          </label>
+          <div class="cols captions" aria-hidden="true">
+            <span>Машина</span>
+            <span>Расстояние</span>
+            <span>Сигнал</span>
+          </div>
 
-          <form id="overview-form" class="inline-form" novalidate>
-            <label class="sr-only" for="overview-id">Открыть карточку машины по ID</label>
-            <input id="overview-id" type="number" min="1" step="1" inputmode="numeric" placeholder="Карточка по ID (напр. 1, 3, 999)">
-            <button id="overview-open" type="submit" class="btn-secondary">Открыть</button>
-          </form>
-
-          <div id="fleet-error" class="banner error" role="alert" hidden></div>
-        </section>
-
-        <div class="cols captions" aria-hidden="true">
-          <span>ID машины</span>
-          <span>Расстояние</span>
-          <span>Координата</span>
+          <div id="rows" class="rows-scroll" aria-label="Список машин в радиусе"></div>
         </div>
 
-        <div id="rows" aria-label="Список машин в радиусе"></div>
-
-        <article id="vehicle-card" hidden aria-live="polite"></article>
+        <!-- Detail view (replaces master on desktop; floats as bottom sheet on mobile) -->
+        <article id="vehicle-detail" class="vehicle-detail" hidden aria-live="polite" aria-label="Карточка машины"></article>
       </aside>
 
       <div class="canvas">
@@ -117,205 +122,297 @@
 
         <output id="tile-error" class="tile-status map-glass" role="status" hidden>
           <i data-lucide="wifi-off" aria-hidden="true"></i>
-          <span>Векторная подложка недоступна · маркеры и API работают</span>
+          <span>Подложка карты недоступна</span>
         </output>
+      </div>
+    </section>
 
-        <div class="key map-glass">
-          <i data-lucide="clock" aria-hidden="true"></i>
-          <span id="center-coords" class="mono">55.0302, 82.9204</span>
-          <span class="key-sep" aria-hidden="true">·</span>
-          <span>свежие &lt; 5 мин</span>
+    <!-- TAB 2: SCHEDULE & DUTY RELEASE -->
+    <section id="panel-schedule" class="tab-panel workspace" role="tabpanel" aria-labelledby="tab-schedule" hidden>
+      <div class="workspace-inner">
+        <div id="schedule-kpis" class="kpi-strip" aria-label="Сводка за период">
+          <div class="kpi-card">
+            <span class="kpi-label">Всего по плану</span>
+            <strong id="kpi-planned" class="kpi-value">—</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Ожидают выхода</span>
+            <strong id="kpi-pending" class="kpi-value accent">—</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Не выпущено</span>
+            <strong id="kpi-unreleased" class="kpi-value">—</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Выполнено / вовремя</span>
+            <strong id="kpi-done" class="kpi-value">—</strong>
+          </div>
+        </div>
+
+        <div class="split-grid schedule-grid">
+          <section class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h1>Выполнение расписания</h1>
+                <p class="subtitle">Сводка рейсов по маршрутам за выбранный период</p>
+              </div>
+              <div id="schedule-meta" class="meta-pills inspector-only" aria-live="polite">
+                <span id="schedule-cache" class="cache-badge" data-cache="">X-Cache: —</span>
+                <span id="schedule-timing" class="meta-pill">Server-Timing: —</span>
+                <span id="schedule-seq" class="meta-pill" hidden></span>
+              </div>
+            </div>
+
+            <div class="preset-bar" role="group" aria-label="Быстрый выбор периода">
+              <button type="button" class="preset-chip" data-preset="demo" aria-pressed="true">22 сен 2026 (демо)</button>
+              <button type="button" class="preset-chip" data-preset="today" aria-pressed="false">Сегодня</button>
+              <button type="button" class="preset-chip" data-preset="week" aria-pressed="false">7 дней</button>
+            </div>
+
+            <form id="schedule-form" class="toolbar-form" novalidate>
+              <div class="field">
+                <label for="schedule-start-date">С даты</label>
+                <input id="schedule-start-date" type="date" value="2026-09-22">
+              </div>
+              <div class="field">
+                <label for="schedule-end-date">По дату (исключительно)</label>
+                <input id="schedule-end-date" type="date" value="2026-09-23">
+              </div>
+              <button id="schedule-submit" type="submit" class="btn-primary">
+                <i data-lucide="refresh-cw" aria-hidden="true"></i>
+                <span>Обновить</span>
+              </button>
+            </form>
+
+            <div class="inspector-only inspector-fields">
+              <div class="field-row">
+                <div class="field">
+                  <label for="schedule-start">Начало (<code>start</code>, ISO-8601)</label>
+                  <input id="schedule-start" type="text" class="mono" value="2026-09-22T00:00:00Z" autocomplete="off">
+                </div>
+                <div class="field">
+                  <label for="schedule-end">Конец (<code>end</code>, ISO-8601)</label>
+                  <input id="schedule-end" type="text" class="mono" value="2026-09-23T00:00:00Z" autocomplete="off">
+                </div>
+              </div>
+            </div>
+
+            <div id="schedule-stale-hint" class="banner info" role="status" hidden>
+              <span id="schedule-stale-text"></span>
+              <button id="schedule-refresh-after-release" type="button" class="btn-secondary btn-sm">Обновить отчёт</button>
+            </div>
+
+            <div id="schedule-error" class="banner error" role="alert" hidden></div>
+
+            <div class="table-wrap desktop-table">
+              <table id="schedule-table" class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Маршрут</th>
+                    <th scope="col" class="num">План</th>
+                    <th scope="col" class="num">Выполнено</th>
+                    <th scope="col" class="num">Срывы</th>
+                    <th scope="col" class="num">Проверка</th>
+                    <th scope="col" class="num">Ожидают</th>
+                    <th scope="col" class="num">Не выпущено</th>
+                    <th scope="col" class="num">Вовремя</th>
+                    <th scope="col" class="num" title="Ненадёжных точек">Ненадёжн.</th>
+                  </tr>
+                </thead>
+                <tbody id="schedule-tbody">
+                  <tr><td colspan="9" class="empty-cell">Загрузка сводки…</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div id="schedule-mobile-cards" class="mobile-cards" aria-label="Маршруты за период"></div>
+          </section>
+
+          <section class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h2>Выпуск на линию</h2>
+                <p class="subtitle">Перевод запланированного наряда в работу</p>
+              </div>
+              <span class="actor-chip" title="Текущий диспетчер смены">
+                <i data-lucide="user-check" aria-hidden="true"></i>
+                <span id="actor-label">Диспетчер #2</span>
+              </span>
+            </div>
+
+            <form id="release-form" class="stack-form" novalidate>
+              <div class="field">
+                <label for="release-duty-select">Наряд</label>
+                <select id="release-duty-select">
+                  <option value="1" selected>Наряд #1 · Маршрут ДЕМО-1</option>
+                  <option value="2">Наряд #2 · Маршрут ДЕМО-1</option>
+                  <option value="custom">Указать другой номер…</option>
+                </select>
+              </div>
+
+              <div id="release-custom-duty-wrap" class="field" hidden>
+                <label for="release-duty-id">Номер наряда</label>
+                <input id="release-duty-id" type="number" min="1" step="1" value="1">
+              </div>
+
+              <div class="field">
+                <label for="release-time-local">Время выпуска (Новосибирск, UTC+7)</label>
+                <input id="release-time-local" type="datetime-local" value="2026-09-22T09:00">
+              </div>
+
+              <div class="inspector-only inspector-fields">
+                <div class="field-row">
+                  <div class="field">
+                    <label for="release-actor-id"><code>actor_id</code></label>
+                    <input id="release-actor-id" type="number" min="1" step="1" value="2">
+                  </div>
+                  <div class="field">
+                    <label for="release-at-time"><code>at_time</code> (ISO-8601)</label>
+                    <input id="release-at-time" type="text" class="mono" value="2026-09-22T09:00:00+07:00" autocomplete="off">
+                  </div>
+                </div>
+              </div>
+
+              <button id="release-submit" type="submit" class="btn-primary">
+                <i data-lucide="send" aria-hidden="true"></i>
+                <span>Выпустить наряд</span>
+              </button>
+            </form>
+
+            <div id="release-result" class="banner" aria-live="polite" hidden></div>
+          </section>
         </div>
       </div>
     </section>
 
-    <section id="panel-schedule" class="tab-panel workspace" role="tabpanel" aria-labelledby="tab-schedule" hidden>
-      <div class="split-grid schedule-grid">
-        <section class="panel-card">
-          <div class="panel-head">
-            <div>
-              <h1>Отчёт по расписанию</h1>
-              <p class="subtitle">Сводка выполнения рейсов по маршрутам за период <code>[start, end)</code></p>
-            </div>
-            <div id="schedule-meta" class="meta-pills" aria-live="polite">
-              <span id="schedule-cache" class="cache-badge" data-cache="">X-Cache: —</span>
-              <span id="schedule-timing" class="meta-pill">Server-Timing: —</span>
-              <span id="schedule-seq" class="meta-pill" hidden></span>
-            </div>
-          </div>
-
-          <form id="schedule-form" class="toolbar-form" novalidate>
-            <div class="field">
-              <label for="schedule-start">Начало периода (ISO-8601)</label>
-              <input id="schedule-start" type="text" class="mono" value="2026-09-22T00:00:00Z" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="schedule-end">Конец периода (ISO-8601)</label>
-              <input id="schedule-end" type="text" class="mono" value="2026-09-23T00:00:00Z" autocomplete="off">
-            </div>
-            <button id="schedule-submit" type="submit" class="btn-primary">
-              <i data-lucide="refresh-cw" aria-hidden="true"></i>
-              <span>Загрузить расписание</span>
-            </button>
-          </form>
-
-          <div id="schedule-stale-hint" class="banner info" role="status" hidden>
-            <span id="schedule-stale-text"></span>
-            <button id="schedule-refresh-after-release" type="button" class="btn-secondary btn-sm">Повторить расписание</button>
-          </div>
-
-          <div id="schedule-error" class="banner error" role="alert" hidden></div>
-
-          <div class="table-wrap">
-            <table id="schedule-table" class="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Маршрут</th>
-                  <th scope="col" class="num">План</th>
-                  <th scope="col" class="num">Выполнено</th>
-                  <th scope="col" class="num">Срывы</th>
-                  <th scope="col" class="num">На проверке</th>
-                  <th scope="col" class="num">Ожидают</th>
-                  <th scope="col" class="num">Не выпущено</th>
-                  <th scope="col" class="num">Вовремя, %</th>
-                  <th scope="col" class="num" title="Ненадёжных точек">Ненадёжных</th>
-                </tr>
-              </thead>
-              <tbody id="schedule-tbody">
-                <tr><td colspan="9" class="empty-cell">Нажмите «Загрузить расписание»</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="panel-card">
-          <div class="panel-head">
-            <div>
-              <h2>Выпуск наряда на линию</h2>
-              <p class="subtitle">Перевод наряда в статус <code>on_line</code> и инвалидация кэша расписания</p>
-            </div>
-          </div>
-
-          <form id="release-form" class="stack-form" novalidate>
-            <div class="field">
-              <label for="release-duty-id">ID наряда (<code>duty_id</code>)</label>
-              <input id="release-duty-id" type="number" min="1" step="1" value="1">
-            </div>
-            <div class="field">
-              <label for="release-actor-id">ID диспетчера (<code>actor_id</code>)</label>
-              <input id="release-actor-id" type="number" min="1" step="1" value="2">
-            </div>
-            <div class="field">
-              <label for="release-at-time">Время выпуска (<code>at_time</code>)</label>
-              <input id="release-at-time" type="text" class="mono" value="2026-09-22T09:00:00+07:00" autocomplete="off">
-            </div>
-            <button id="release-submit" type="submit" class="btn-primary">
-              <i data-lucide="send" aria-hidden="true"></i>
-              <span>Выпустить наряд</span>
-            </button>
-          </form>
-
-          <div id="release-result" class="banner" aria-live="polite" hidden></div>
-        </section>
-      </div>
-    </section>
-
+    <!-- TAB 3: INSPECTIONS & SYMPTOMS -->
     <section id="panel-inspections" class="tab-panel workspace" role="tabpanel" aria-labelledby="tab-inspections" hidden>
-      <div class="split-grid inspections-grid">
-        <section class="panel-card">
-          <div class="panel-head">
-            <div>
-              <h1>Запись осмотра</h1>
-              <p class="subtitle">Регистрация акта осмотра прибора в журнале MongoDB</p>
-            </div>
-          </div>
-
-          <form id="inspection-form" class="stack-form" novalidate>
-            <div class="field-row">
-              <div class="field">
-                <label for="insp-device-id">ID прибора (<code>deviceId</code>)</label>
-                <input id="insp-device-id" type="number" min="1" step="1" value="42">
-              </div>
-              <div class="field">
-                <label for="insp-step">Шаг (<code>step</code>)</label>
-                <input id="insp-step" type="text" value="ping" autocomplete="off">
+      <div class="workspace-inner">
+        <div class="split-grid inspections-grid">
+          <section class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h1>Новый осмотр</h1>
+                <p class="subtitle">Фиксация состояния бортового оборудования</p>
               </div>
             </div>
 
-            <div class="field">
-              <label for="insp-procedure-id">ID процедуры (<code>procedureId</code>)</label>
-              <input id="insp-procedure-id" type="text" class="mono" value="000000000000000000000001" autocomplete="off">
+            <form id="inspection-form" class="stack-form" novalidate>
+              <div class="field-row">
+                <div class="field">
+                  <label for="insp-device-id">Номер прибора</label>
+                  <input id="insp-device-id" type="number" min="1" step="1" value="42">
+                </div>
+                <div class="field">
+                  <label for="insp-time-local">Время осмотра</label>
+                  <input id="insp-time-local" type="datetime-local" value="2026-09-22T09:00">
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="insp-procedure-select">Регламент проверки</label>
+                <select id="insp-procedure-select">
+                  <option value="000000000000000000000001|ping" selected>Проверка связи (шаг «ping»)</option>
+                  <option value="custom">Указать вручную…</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <span class="field-label-text">Результат проверки</span>
+                <div class="seg-choice" role="radiogroup" aria-label="Результат проверки">
+                  <button type="button" class="seg-option" data-outcome="pass" role="radio" aria-checked="false">
+                    <i data-lucide="check-circle-2" aria-hidden="true"></i>
+                    <span>Исправно</span>
+                  </button>
+                  <button type="button" class="seg-option" data-outcome="fault" role="radio" aria-checked="true">
+                    <i data-lucide="alert-circle" aria-hidden="true"></i>
+                    <span>Неисправность</span>
+                  </button>
+                </div>
+              </div>
+
+              <div id="insp-symptoms-group" class="field">
+                <span class="field-label-text">Выявленные симптомы</span>
+                <div class="symptom-chips">
+                  <label class="chip-check">
+                    <input id="symptom-no-response" type="checkbox" value="000000000000000000000002" checked>
+                    <span>Нет ответа</span>
+                  </label>
+                </div>
+              </div>
+
+              <div id="insp-custom-fields" class="inspector-fields" hidden>
+                <div class="field">
+                  <label for="insp-procedure-id">ID процедуры (<code>procedureId</code>)</label>
+                  <input id="insp-procedure-id" type="text" class="mono" value="000000000000000000000001" autocomplete="off">
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="insp-step">Шаг (<code>step</code>)</label>
+                    <input id="insp-step" type="text" value="ping" autocomplete="off">
+                  </div>
+                  <div class="field">
+                    <label for="insp-observed-at"><code>observedAt</code></label>
+                    <input id="insp-observed-at" type="text" class="mono" value="2026-09-22T09:00:00+07:00" autocomplete="off">
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="insp-symptom-ids">ID симптомов (<code>symptomIds</code>)</label>
+                  <input id="insp-symptom-ids" type="text" class="mono" value="000000000000000000000002" autocomplete="off">
+                </div>
+              </div>
+
+              <button id="inspection-submit" type="submit" class="btn-primary">
+                <i data-lucide="clipboard-check" aria-hidden="true"></i>
+                <span>Сохранить осмотр</span>
+              </button>
+            </form>
+
+            <div id="inspection-result" class="banner" aria-live="polite" hidden></div>
+          </section>
+
+          <section class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h2>Статистика неисправностей</h2>
+                <p class="subtitle">Частота симптомов по проведённым осмотрам</p>
+              </div>
+              <div id="symptoms-meta" class="meta-pills" aria-live="polite">
+                <span id="symptoms-count" class="meta-pill">Видов: —</span>
+                <span id="symptoms-timing" class="meta-pill inspector-only">Server-Timing: —</span>
+              </div>
             </div>
 
-            <div class="field">
-              <label for="insp-observed-at">Время осмотра (<code>observedAt</code>)</label>
-              <input id="insp-observed-at" type="text" class="mono" value="2026-09-22T09:00:00+07:00" autocomplete="off">
+            <form id="symptoms-form" class="toolbar-form" novalidate>
+              <div class="field">
+                <label for="symptoms-device-id">Прибор (пусто — весь парк)</label>
+                <input id="symptoms-device-id" type="number" min="1" step="1" value="42" placeholder="Все приборы">
+              </div>
+              <button id="symptoms-submit" type="submit" class="btn-primary">
+                <i data-lucide="refresh-cw" aria-hidden="true"></i>
+                <span>Показать</span>
+              </button>
+              <button id="symptoms-clear" type="button" class="btn-secondary">Весь парк</button>
+            </form>
+
+            <div id="symptoms-error" class="banner error" role="alert" hidden></div>
+
+            <div class="table-wrap">
+              <table id="symptoms-table" class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Симптом</th>
+                    <th scope="col" class="num">Случаев</th>
+                    <th scope="col" class="inspector-col">ID симптома</th>
+                  </tr>
+                </thead>
+                <tbody id="symptoms-tbody">
+                  <tr><td colspan="3" class="empty-cell">Загрузка статистики…</td></tr>
+                </tbody>
+              </table>
             </div>
-
-            <div class="field">
-              <label for="insp-outcome">Исход шага (<code>outcome</code>)</label>
-              <select id="insp-outcome">
-                <option value="fault" selected>Неисправность (fault)</option>
-                <option value="pass">Исправно (pass)</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="insp-symptom-ids">ID симптомов (<code>symptomIds</code>, через запятую)</label>
-              <input id="insp-symptom-ids" type="text" class="mono" value="000000000000000000000002" autocomplete="off">
-              <small id="insp-symptoms-hint" class="field-hint">При исходе <code>pass</code> в запрос передаётся пустой массив <code>[]</code>.</small>
-            </div>
-
-            <button id="inspection-submit" type="submit" class="btn-primary">
-              <i data-lucide="clipboard-check" aria-hidden="true"></i>
-              <span>Записать осмотр</span>
-            </button>
-          </form>
-
-          <div id="inspection-result" class="banner" aria-live="polite" hidden></div>
-        </section>
-
-        <section class="panel-card">
-          <div class="panel-head">
-            <div>
-              <h2>Симптомы осмотров</h2>
-              <p class="subtitle">Агрегация неисправностей по справочнику симптомов</p>
-            </div>
-            <div id="symptoms-meta" class="meta-pills" aria-live="polite">
-              <span id="symptoms-count" class="meta-pill">Записей: —</span>
-              <span id="symptoms-timing" class="meta-pill">Server-Timing: —</span>
-            </div>
-          </div>
-
-          <form id="symptoms-form" class="toolbar-form" novalidate>
-            <div class="field">
-              <label for="symptoms-device-id">Фильтр по <code>deviceId</code> (пусто — все приборы)</label>
-              <input id="symptoms-device-id" type="number" min="1" step="1" value="42" placeholder="Все приборы">
-            </div>
-            <button id="symptoms-submit" type="submit" class="btn-primary">
-              <i data-lucide="refresh-cw" aria-hidden="true"></i>
-              <span>Показать</span>
-            </button>
-            <button id="symptoms-clear" type="button" class="btn-secondary">Все приборы</button>
-          </form>
-
-          <div id="symptoms-error" class="banner error" role="alert" hidden></div>
-
-          <div class="table-wrap">
-            <table id="symptoms-table" class="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Симптом</th>
-                  <th scope="col" class="num">Упоминаний</th>
-                  <th scope="col">ID симптома</th>
-                </tr>
-              </thead>
-              <tbody id="symptoms-tbody">
-                <tr><td colspan="3" class="empty-cell">Откройте вкладку или нажмите «Показать»</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
+          </section>
+        </div>
       </div>
     </section>
   </main>

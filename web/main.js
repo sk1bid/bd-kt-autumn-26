@@ -1,56 +1,74 @@
 import * as maplibregl from 'maplibre-gl'
-import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import '@fontsource-variable/golos-text'
-
-maplibregl.setWorkerUrl(maplibreWorkerUrl)
 import {
   createIcons,
   BusFront,
-  ChevronDown,
-  ClipboardCheck,
   Clock,
-  Compass,
-  Crosshair,
-  Layers,
-  LocateFixed,
-  MapPin,
-  Minus,
-  Plus,
-  Radar,
-  RefreshCw,
   Search,
-  Send,
-  WifiOff,
+  LocateFixed,
   X,
+  RefreshCw,
+  Send,
+  ClipboardCheck,
+  MapPin,
+  Layers,
+  Plus,
+  Minus,
+  Compass,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Radar,
+  WifiOff,
+  Crosshair,
+  SlidersHorizontal,
+  AlertTriangle,
+  UserCheck,
+  CheckCircle2,
+  AlertCircle,
+  CalendarClock,
+  Wrench,
 } from 'lucide'
 import {
-  FALLBACK_MAP_STYLE,
+  createFallbackStyle,
+  loadRussianVectorStyle,
   createCircleGeoJSON,
   getCircleBounds,
   haversineMeters,
-  loadRussianVectorStyle,
 } from './map-style.js'
 import './style.css'
 
+maplibregl.setWorkerUrl(workerUrl)
+
 const ICON_SET = {
   BusFront,
-  ChevronDown,
-  ClipboardCheck,
   Clock,
-  Compass,
-  Crosshair,
-  Layers,
-  LocateFixed,
-  MapPin,
-  Minus,
-  Plus,
-  Radar,
-  RefreshCw,
   Search,
-  Send,
-  WifiOff,
+  LocateFixed,
   X,
+  RefreshCw,
+  Send,
+  ClipboardCheck,
+  MapPin,
+  Layers,
+  Plus,
+  Minus,
+  Compass,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Radar,
+  WifiOff,
+  Crosshair,
+  SlidersHorizontal,
+  AlertTriangle,
+  UserCheck,
+  CheckCircle2,
+  AlertCircle,
+  CalendarClock,
+  Wrench,
 }
 
 const renderIcons = () => createIcons({ icons: ICON_SET })
@@ -64,14 +82,12 @@ const esc = value =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
 
-const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-const prefersReducedMotion = () => reducedMotionQuery.matches
-const motionDuration = ms => (prefersReducedMotion() ? 0 : ms)
-
 const ORIGIN = { lat: 55.0302, lng: 82.9204 }
-const DEFAULT_3D_PITCH = 48
-const DEFAULT_3D_BEARING = -14
-const INITIAL_ZOOM = 15.15
+const DEFAULT_3D_PITCH = 46
+const DEFAULT_3D_BEARING = -12
+const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const darkSchemeMedia = window.matchMedia('(prefers-color-scheme: dark)')
+const mobileMedia = window.matchMedia('(max-width: 820px)')
 
 const KIND_LABELS = {
   bus: 'Автобус',
@@ -141,20 +157,50 @@ function getAgeInfo(generatedAt) {
   return { seconds, text: `${hours} ч назад`, old }
 }
 
-/* =========================
-   API status & transport
-   ========================= */
-const apiStatusEl = $('#api-status')
-const apiStatusTextEl = $('#api-status-text')
-const apiUpdatedEl = $('#api-updated')
-
-function setApiStatus(state, text) {
-  apiStatusEl.dataset.state = state
-  apiStatusTextEl.textContent = text
-  if (state === 'online') {
-    apiUpdatedEl.textContent = `Обновлено ${formatClock()}`
-  }
+function localDatetimeToNskIso(value) {
+  if (!value) return ''
+  return value.length === 16 ? `${value}:00+07:00` : `${value}+07:00`
 }
+
+function formatISODate(date) {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+/* =========================
+   Inspector Toggle & Silent Connection Alert
+   ========================= */
+const inspectorToggleEl = $('#inspector-toggle')
+const connAlertEl = $('#conn-alert')
+const connAlertTextEl = $('#conn-alert-text')
+
+function setInspectorMode(enabled) {
+  document.body.dataset.inspector = String(enabled)
+  inspectorToggleEl.setAttribute('aria-pressed', String(enabled))
+  syncInspCustomFieldsVisibility()
+}
+
+inspectorToggleEl.addEventListener('click', () => {
+  const next = document.body.dataset.inspector !== 'true'
+  setInspectorMode(next)
+})
+
+function setConnectionError(message) {
+  if (!message) {
+    connAlertEl.hidden = true
+    return
+  }
+  connAlertTextEl.textContent = message
+  connAlertEl.hidden = false
+}
+
+connAlertEl.addEventListener('click', () => {
+  if (activeTabId === 'tab-fleet') loadNearby({ fit: false })
+  else if (activeTabId === 'tab-schedule') loadSchedule()
+  else loadSymptoms()
+})
 
 async function apiFetch(path, options = {}) {
   try {
@@ -175,17 +221,17 @@ async function apiFetch(path, options = {}) {
       rawText = await res.text()
     }
 
-    if (res.ok || (res.status >= 400 && res.status < 500)) {
-      setApiStatus('online', 'API · Онлайн')
+    if (res.status >= 500) {
+      setConnectionError('Сервис временно недоступен')
     } else {
-      setApiStatus('error', `API · Ошибка ${res.status}`)
+      setConnectionError(null)
     }
 
     if (!res.ok) {
       const fallback =
         res.status >= 500
-          ? 'Сервер или прокси API недоступен'
-          : res.statusText || 'Ошибка запроса'
+          ? 'Сервер или хранилище временно недоступны'
+          : res.statusText || 'Не удалось выполнить запрос'
       const error =
         (data && typeof data.error === 'string' && data.error) ||
         (rawText.trim() ? rawText.trim().slice(0, 180) : fallback)
@@ -194,12 +240,12 @@ async function apiFetch(path, options = {}) {
 
     return { ok: true, status: res.status, data, error: null, cache, timing }
   } catch {
-    setApiStatus('error', 'API · Недоступен')
+    setConnectionError('Нет связи с сервером')
     return {
       ok: false,
       status: 0,
       data: null,
-      error: 'Нет соединения с API через прокси /api',
+      error: 'Нет соединения с сервером',
       cache: '',
       timing: '',
     }
@@ -217,8 +263,16 @@ function hideBanner(el) {
   el.innerHTML = ''
 }
 
+function formatErrorHtml(res, friendlyFallback = null) {
+  const codeBadge = res.status
+    ? `<code class="inspector-only">HTTP ${esc(res.status)}</code> `
+    : ''
+  const msg = friendlyFallback || res.error
+  return `<span>${codeBadge}${esc(msg)}</span>`
+}
+
 /* =========================
-   Tabs (Keyboard + ARIA)
+   Tabs
    ========================= */
 const tabButtons = Array.from(document.querySelectorAll('[role="tab"]'))
 const tabPanels = Array.from(document.querySelectorAll('[role="tabpanel"]'))
@@ -275,18 +329,19 @@ for (const btn of tabButtons) {
 /* =========================
    Tab 1: MapLibre GL Vector 2D/3D Map & Fleet
    ========================= */
+const fleetMasterEl = $('#fleet-master')
+const vehicleDetailEl = $('#vehicle-detail')
 const rowsEl = $('#rows')
-const cardEl = $('#vehicle-card')
-const filterEl = $('#fleet-filter')
+const searchEl = $('#fleet-search')
 const radiusEl = $('#radius')
 const fleetErrorEl = $('#fleet-error')
-const overviewIdEl = $('#overview-id')
 const tileErrorEl = $('#tile-error')
 const toggle3dEl = $('#toggle-3d')
 const toggle3dLabelEl = $('#toggle-3d-label')
 const compassBtnEl = $('#compass-reset')
 
 let is3DMode = true
+let isDarkMap = darkSchemeMedia.matches
 let searchCenter = { ...ORIGIN }
 let nearbyItems = []
 let renderedMarkers = []
@@ -298,25 +353,36 @@ let vectorTileErrors = 0
 
 const map = new maplibregl.Map({
   container: 'map',
-  style: FALLBACK_MAP_STYLE,
+  style: createFallbackStyle(isDarkMap),
   center: [ORIGIN.lng, ORIGIN.lat],
-  zoom: INITIAL_ZOOM,
+  zoom: 14.3,
   pitch: DEFAULT_3D_PITCH,
   bearing: DEFAULT_3D_BEARING,
   minZoom: 9,
   maxZoom: 19,
-  maxPitch: 62,
+  maxPitch: 60,
   attributionControl: false,
   canvasContextAttributes: { antialias: true },
 })
 
-map.addControl(new maplibregl.ScaleControl({ maxWidth: 108, unit: 'metric' }), 'bottom-right')
+// Separate corners so scale bar and attribution NEVER overlap
+map.addControl(new maplibregl.ScaleControl({ maxWidth: 100, unit: 'metric' }), 'bottom-left')
 map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
 
 const BUS_ICON = '<i data-lucide="bus-front" aria-hidden="true"></i>'
 const CLOCK_ICON = '<i data-lucide="clock" aria-hidden="true"></i>'
 const PIN_ICON = '<i data-lucide="map-pin" aria-hidden="true"></i>'
 const CROSSHAIR_ICON = '<i data-lucide="crosshair" aria-hidden="true"></i>'
+
+function syncSidebarLayout() {
+  const detailOpen = selectedVehicleId !== null
+  vehicleDetailEl.hidden = !detailOpen
+  // Desktop: Master -> Detail transition inside sidebar (no empty white void)
+  // Mobile: Master stays visible; Detail floats as a bottom sheet
+  fleetMasterEl.hidden = detailOpen && !mobileMedia.matches
+}
+
+mobileMedia.addEventListener('change', syncSidebarLayout)
 
 function sync3DLayerVisibility() {
   if (!map.getLayer('building-3d')) return
@@ -361,24 +427,18 @@ function ensureSearchAreaLayers() {
   const centerData = getSearchCenterGeoJSON()
 
   if (!map.getSource('search-area')) {
-    map.addSource('search-area', {
-      type: 'geojson',
-      data: circleData,
-    })
+    map.addSource('search-area', { type: 'geojson', data: circleData })
   } else {
     map.getSource('search-area').setData(circleData)
   }
 
   if (!map.getSource('search-center')) {
-    map.addSource('search-center', {
-      type: 'geojson',
-      data: centerData,
-    })
+    map.addSource('search-center', { type: 'geojson', data: centerData })
   } else {
     map.getSource('search-center').setData(centerData)
   }
 
-  // Place search fill below 3D buildings so buildings rise cleanly out of the search zone
+  const accentColor = isDarkMap ? '#60a5fa' : '#0a58ca'
   const fillBeforeId = map.getLayer('building-3d')
     ? 'building-3d'
     : map.getStyle()?.layers?.find(l => l.type === 'symbol')?.id
@@ -390,15 +450,14 @@ function ensureSearchAreaLayers() {
         type: 'fill',
         source: 'search-area',
         paint: {
-          'fill-color': '#0a58ca',
-          'fill-opacity': 0.065,
+          'fill-color': accentColor,
+          'fill-opacity': isDarkMap ? 0.09 : 0.055,
         },
       },
       fillBeforeId
     )
   }
 
-  // Place perimeter outline below map labels (Apple HIG: Above roads, below labels)
   const labelBeforeId = map.getStyle()?.layers?.find(l => l.type === 'symbol')?.id
 
   if (!map.getLayer('search-area-line')) {
@@ -408,128 +467,51 @@ function ensureSearchAreaLayers() {
         type: 'line',
         source: 'search-area',
         paint: {
-          'line-color': '#0a58ca',
-          'line-width': 1.8,
-          'line-opacity': 0.72,
-          'line-dasharray': [4, 3.5],
+          'line-color': accentColor,
+          'line-width': 2,
+          'line-opacity': isDarkMap ? 0.72 : 0.68,
+          'line-dasharray': [4, 3],
         },
       },
       labelBeforeId
     )
   }
 
-  if (!map.getLayer('search-center-halo')) {
+  // Hollow slate target ring — visually distinct from solid blue live bus dots
+  if (!map.getLayer('search-center-ring')) {
     map.addLayer({
-      id: 'search-center-halo',
+      id: 'search-center-ring',
       type: 'circle',
       source: 'search-center',
       paint: {
-        'circle-radius': 13,
-        'circle-color': '#0a58ca',
-        'circle-opacity': 0.16,
-      },
-    })
-  }
-
-  if (!map.getLayer('search-center-dot')) {
-    map.addLayer({
-      id: 'search-center-dot',
-      type: 'circle',
-      source: 'search-center',
-      paint: {
-        'circle-radius': 5.5,
-        'circle-color': '#0a58ca',
+        'circle-radius': 6,
+        'circle-color': isDarkMap ? 'rgba(20, 27, 36, 0.9)' : 'rgba(255, 255, 255, 0.92)',
+        'circle-stroke-color': isDarkMap ? '#94a3b8' : '#475569',
         'circle-stroke-width': 2.5,
-        'circle-stroke-color': '#ffffff',
       },
     })
   }
-
-  sync3DLayerVisibility()
 }
 
-function updateSearchCircle({ fit = false } = {}) {
+function fitToSearchArea({ animate = true } = {}) {
   const radiusKm = Number(radiusEl.value) || 1
-
-  if (map.isStyleLoaded()) {
-    ensureSearchAreaLayers()
-  }
-
-  if (fit) {
-    const bounds = getCircleBounds(searchCenter, radiusKm)
-    map.fitBounds(bounds, {
-      padding: { top: 76, bottom: 68, left: 52, right: 72 },
-      maxZoom: radiusKm <= 0.5 ? 16.0 : 15.35,
-      pitch: is3DMode ? DEFAULT_3D_PITCH : 0,
-      bearing: is3DMode ? map.getBearing() : 0,
-      duration: motionDuration(460),
-    })
-  }
+  const bounds = getCircleBounds(searchCenter, radiusKm)
+  map.fitBounds(bounds, {
+    padding: mobileMedia.matches
+      ? { top: 64, right: 64, bottom: 48, left: 40 }
+      : { top: 82, right: 86, bottom: 68, left: 72 },
+    pitch: is3DMode ? DEFAULT_3D_PITCH : 0,
+    bearing: is3DMode ? DEFAULT_3D_BEARING : 0,
+    maxZoom: 16.2,
+    duration: animate && !prefersReducedMotion ? 560 : 0,
+  })
 }
-
-function collapseAttributionOnMobile() {
-  if (window.innerWidth > 820) return
-  const attrib = document.querySelector('.maplibregl-ctrl-attrib')
-  if (!attrib) return
-  attrib.classList.remove('maplibregl-compact-show')
-  attrib.removeAttribute('open')
-}
-
-map.on('styleimagemissing', e => {
-  if (!e?.id || map.hasImage(e.id)) return
-  map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) })
-})
-
-map.on('style.load', () => {
-  ensureSearchAreaLayers()
-  spreadOverlappingPins()
-  collapseAttributionOnMobile()
-})
-
-window.addEventListener('resize', collapseAttributionOnMobile)
-
-map.on('sourcedata', e => {
-  if (e.sourceId === 'openmaptiles' && e.isSourceLoaded) {
-    vectorTileErrors = 0
-    tileErrorEl.hidden = true
-  }
-})
-
-map.on('error', e => {
-  if (e?.sourceId === 'openmaptiles') {
-    vectorTileErrors += 1
-    if (vectorTileErrors >= 2) {
-      tileErrorEl.hidden = false
-    }
-  }
-})
-
-// Load Russian-localized 2GIS/Apple-grade vector style asynchronously
-loadRussianVectorStyle().then(({ style, offline }) => {
-  if (offline) {
-    tileErrorEl.hidden = false
-    ensureSearchAreaLayers()
-    return
-  }
-  tileErrorEl.hidden = true
-  map.setStyle(style)
-})
 
 function updateCenterLabel() {
-  $('#center-coords').textContent = `${searchCenter.lat.toFixed(4)}, ${searchCenter.lng.toFixed(4)}`
   const isOrigin =
     Math.abs(searchCenter.lat - ORIGIN.lat) < 1e-5 &&
     Math.abs(searchCenter.lng - ORIGIN.lng) < 1e-5
-  $('#home span').textContent = isOrigin ? 'Площадь Ленина' : 'Вернуть центр'
-}
-
-let spreadRafId = 0
-function scheduleSpreadPins() {
-  if (spreadRafId) return
-  spreadRafId = requestAnimationFrame(() => {
-    spreadRafId = 0
-    spreadOverlappingPins()
-  })
+  $('#home span').textContent = isOrigin ? 'Площадь Ленина' : 'К площади Ленина'
 }
 
 function spreadOverlappingPins() {
@@ -543,8 +525,8 @@ function spreadOverlappingPins() {
 
   points.sort((a, b) => a.pt.x - b.pt.x || a.id - b.id)
 
-  const MIN_DX = 76
-  const MIN_DY = 38
+  const MIN_DX = 74
+  const MIN_DY = 36
   for (let i = 0; i < points.length; i++) {
     for (let j = i + 1; j < points.length; j++) {
       const a = points[i]
@@ -560,75 +542,61 @@ function spreadOverlappingPins() {
   }
 
   for (const p of points) {
-    if (!p.capsuleEl) continue
-    p.capsuleEl.style.transform = `translate(calc(-50% + ${p.ox}px), calc(-100% - 11px + ${p.oy}px))`
+    p.el.style.setProperty('--ox', `${p.ox}px`)
+    p.el.style.setProperty('--oy', `${p.oy}px`)
   }
 }
 
-function clearMarkers() {
+function clearMapMarkers() {
   for (const entry of renderedMarkers) {
     entry.marker.remove()
   }
   renderedMarkers = []
 }
 
-function createVehicleMarker({ id, lat, lng, active, age }) {
-  const root = document.createElement('div')
-  root.className = `vehicle-marker${active ? ' is-selected' : ''}`
-  root.dataset.vehicleId = String(id)
-
-  const anchor = document.createElement('span')
-  anchor.className = 'pin-anchor'
-  anchor.setAttribute('aria-hidden', 'true')
-
-  const capsule = document.createElement('button')
-  capsule.type = 'button'
-  capsule.className = 'pin-capsule'
-  capsule.setAttribute('aria-label', `Транспорт ID ${id}`)
-  capsule.innerHTML = `${BUS_ICON}<span>${esc(id)}</span>${
-    age && age.old ? `<span class="pin-age">${CLOCK_ICON}${esc(age.text)}</span>` : ''
-  }`
-
-  root.append(anchor, capsule)
-
-  const marker = new maplibregl.Marker({
-    element: root,
-    anchor: 'center',
+function createBusMarker({ id, lat, lng, active }) {
+  const el = document.createElement('div')
+  el.className = `bus-marker${active ? ' is-active' : ''}`
+  el.dataset.id = String(id)
+  el.setAttribute('role', 'button')
+  el.setAttribute('tabindex', '-1')
+  el.setAttribute('aria-label', `Машина №${id}`)
+  el.innerHTML = `
+    <span class="bus-marker-dot" aria-hidden="true"></span>
+    <span class="bus-marker-pill">${BUS_ICON}<span>${esc(id)}</span></span>
+  `
+  el.addEventListener('click', e => {
+    e.stopPropagation()
+    openVehicleOverview(id, { pan: true })
   })
+
+  const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
     .setLngLat([lng, lat])
     .addTo(map)
+  el.style.zIndex = active ? '20' : '10'
 
-  capsule.addEventListener('click', e => {
-    e.stopPropagation()
-    openVehicleOverview(id, { pan: true, focusRow: true })
-  })
-
-  return { id, lat, lng, marker, rootEl: root, capsuleEl: capsule }
+  return { id, lat, lng, el, marker }
 }
 
-function renderFleet({ fit = false, focus = false, updateCircle = false } = {}) {
-  const filterQuery = filterEl.value.trim()
+function renderFleet({ fit = false, updateCircle = false } = {}) {
+  const query = searchEl.value.trim()
 
-  if (updateCircle || fit) {
-    updateSearchCircle({ fit })
+  if (map.isStyleLoaded() && (updateCircle || fit || !map.getSource('search-area'))) {
+    ensureSearchAreaLayers()
+  }
+  if (fit) {
+    fitToSearchArea({ animate: true })
   }
 
-  clearMarkers()
+  clearMapMarkers()
 
   const filtered = nearbyItems
-    .filter(item => !filterQuery || String(item.vehicle_id).includes(filterQuery))
+    .filter(item => !query || String(item.vehicle_id).includes(query))
     .slice()
     .sort((a, b) => a.distance_km - b.distance_km)
 
   $('#count').textContent = String(filtered.length)
   rowsEl.innerHTML = ''
-
-  if (!filtered.length) {
-    const emptyMsg = nearbyItems.length
-      ? 'По фильтру ID совпадений нет.'
-      : 'Свежих координат в радиусе нет. Увеличьте радиус, сдвиньте карту или обновите.'
-    rowsEl.innerHTML = `<p class="empty-list">${emptyMsg}</p>`
-  }
 
   const renderedIds = new Set()
 
@@ -644,32 +612,53 @@ function renderFleet({ fit = false, focus = false, updateCircle = false } = {}) 
     row.dataset.id = String(id)
     row.setAttribute('aria-pressed', String(active))
     row.innerHTML = `
-      <b><span class="row-icon" aria-hidden="true">${BUS_ICON}</span><span>${esc(id)}</span></b>
+      <b><span class="row-icon">${BUS_ICON}</span><span>№${esc(id)}</span></b>
       <span class="row-dist">${esc(formatDistance(item.distance_km))}</span>
       <span class="age-cell ${age.old ? 'old' : ''}" data-ts="${esc(item.generated_at)}">${age.old ? CLOCK_ICON : ''}${esc(age.text)}</span>
     `
     rowsEl.append(row)
 
-    const markerEntry = createVehicleMarker({
+    const entry = createBusMarker({
       id,
       lat: item.latitude,
       lng: item.longitude,
       active,
-      age,
     })
-    renderedMarkers.push(markerEntry)
+    renderedMarkers.push(entry)
 
-    const selectVehicle = () => openVehicleOverview(id, { pan: true, focusRow: true })
-    row.addEventListener('click', selectVehicle)
+    row.addEventListener('click', () => openVehicleOverview(id, { pan: true }))
 
-    const setHover = on => markerEntry.rootEl.classList.toggle('is-hovered', on)
+    const setHover = on => {
+      entry.el.classList.toggle('is-hover', on)
+      entry.el.style.zIndex = on || active ? '25' : '10'
+    }
     row.addEventListener('mouseenter', () => setHover(true))
     row.addEventListener('focus', () => setHover(true))
     row.addEventListener('mouseleave', () => setHover(false))
     row.addEventListener('blur', () => setHover(false))
   }
 
-  // If an open overview card has a position outside the current nearby list, still show its pin
+  // Unified search: if user entered an integer ID not in the nearby list, offer direct fleet lookup
+  const numericQuery = /^\d+$/.test(query) ? Number(query) : null
+  if (numericQuery && numericQuery > 0 && !renderedIds.has(numericQuery)) {
+    const lookupBtn = document.createElement('button')
+    lookupBtn.type = 'button'
+    lookupBtn.id = 'fleet-lookup-btn'
+    lookupBtn.className = 'lookup-row'
+    lookupBtn.innerHTML = `
+      <span>Открыть машину №${esc(numericQuery)} из всего парка</span>
+      <i data-lucide="chevron-right" aria-hidden="true"></i>
+    `
+    lookupBtn.addEventListener('click', () => openVehicleOverview(numericQuery, { pan: true }))
+    rowsEl.append(lookupBtn)
+  } else if (!filtered.length) {
+    const emptyMsg = nearbyItems.length
+      ? 'По запросу совпадений в радиусе нет.'
+      : 'В выбранном радиусе нет машин со свежим сигналом. Увеличьте радиус или сдвиньте карту.'
+    rowsEl.innerHTML = `<p class="empty-list">${emptyMsg}</p>`
+  }
+
+  // Keep pin visible if an open detail card has coordinates outside the current radius
   if (
     selectedOverview &&
     selectedOverview.vehicle &&
@@ -677,22 +666,20 @@ function renderFleet({ fit = false, focus = false, updateCircle = false } = {}) 
     !renderedIds.has(selectedOverview.vehicle.id)
   ) {
     const p = selectedOverview.position
-    const markerEntry = createVehicleMarker({
-      id: p.vehicle_id,
-      lat: p.latitude,
-      lng: p.longitude,
-      active: true,
-      age: getAgeInfo(p.generated_at),
-    })
-    renderedMarkers.push(markerEntry)
+    if (Math.abs(p.latitude) <= 85) {
+      renderedMarkers.push(
+        createBusMarker({
+          id: p.vehicle_id,
+          lat: p.latitude,
+          lng: p.longitude,
+          active: true,
+        })
+      )
+    }
   }
 
   renderIcons()
   spreadOverlappingPins()
-
-  if (focus && selectedVehicleId !== null) {
-    rowsEl.querySelector(`[data-id="${selectedVehicleId}"]`)?.focus()
-  }
 }
 
 function refreshRelativeAges() {
@@ -701,7 +688,7 @@ function refreshRelativeAges() {
     el.classList.toggle('old', age.old)
     el.innerHTML = `${age.old ? CLOCK_ICON : ''}${esc(age.text)}`
   }
-  const cardAgeEl = cardEl.querySelector('[data-card-ts]')
+  const cardAgeEl = vehicleDetailEl.querySelector('[data-card-ts]')
   if (cardAgeEl) {
     const age = getAgeInfo(cardAgeEl.dataset.cardTs)
     cardAgeEl.textContent = age.text
@@ -725,15 +712,13 @@ async function loadNearby({ fit = false, updateCircle = false } = {}) {
   refreshBtn.disabled = true
 
   const res = await apiFetch(`/vehicles/nearby?${params.toString()}`)
-
   refreshBtn.disabled = false
 
   if (seq !== nearbySeq) return
 
   if (!res.ok) {
     nearbyItems = []
-    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
-    showBanner(fleetErrorEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
+    showBanner(fleetErrorEl, 'error', formatErrorHtml(res))
     renderFleet({ fit, updateCircle })
     return
   }
@@ -742,65 +727,58 @@ async function loadNearby({ fit = false, updateCircle = false } = {}) {
   renderFleet({ fit, updateCircle })
 }
 
-function renderCardHeader(metaHtml) {
+function renderDetailChrome() {
   return `
-    <div class="card-top">
-      <div class="card-meta-row">${metaHtml}</div>
-      <button id="card-close" type="button" class="card-close" aria-label="Закрыть карточку">
+    <div class="sheet-grabber" aria-hidden="true"></div>
+    <div class="detail-nav">
+      <button id="detail-back" type="button" class="back-btn">
+        <i data-lucide="chevron-left" aria-hidden="true"></i>
+        <span>К списку рядом</span>
+      </button>
+      <button id="detail-close" type="button" class="detail-close" aria-label="Закрыть карточку">
         <i data-lucide="x" aria-hidden="true"></i>
       </button>
     </div>
   `
 }
 
-function bindCardActions(position = null) {
-  $('#card-close')?.addEventListener('click', closeVehicleCard)
-  $('#card-pan')?.addEventListener('click', () => {
-    if (!position) return
-    map.easeTo({
-      center: [position.longitude, position.latitude],
-      zoom: Math.max(map.getZoom(), 16.2),
-      duration: motionDuration(420),
-    })
-  })
+function bindDetailClose() {
+  $('#detail-back')?.addEventListener('click', closeVehicleDetail)
+  $('#detail-close')?.addEventListener('click', closeVehicleDetail)
 }
 
-async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } = {}) {
+async function openVehicleOverview(vehicleId, { pan = false } = {}) {
   const id = Number(vehicleId)
-  if (!Number.isInteger(id) || id <= 0) {
-    cardEl.hidden = false
-    cardEl.innerHTML = `
-      ${renderCardHeader('<span>Карточка транспорта</span>')}
-      <div id="card-error" class="banner error" role="alert">Введите положительный числовой ID машины.</div>
-    `
-    bindCardActions()
-    renderIcons()
-    return
-  }
+  if (!Number.isInteger(id) || id <= 0) return
 
   const seq = ++overviewSeq
   selectedVehicleId = id
   selectedOverview = null
+  syncSidebarLayout()
 
-  cardEl.hidden = false
-  cardEl.innerHTML = `
-    ${renderCardHeader(`<span>Загрузка карточки · ID ${esc(id)}…</span>`)}
+  vehicleDetailEl.innerHTML = `
+    ${renderDetailChrome()}
+    <div class="detail-sub">Загрузка карточки машины №${esc(id)}…</div>
   `
-  bindCardActions()
-  renderFleet({ fit: false, focus: focusRow })
+  bindDetailClose()
+  renderFleet({ fit: false })
 
   const res = await apiFetch(`/vehicles/${encodeURIComponent(id)}/overview`)
   if (seq !== overviewSeq) return
 
   if (!res.ok) {
-    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
-    cardEl.innerHTML = `
-      ${renderCardHeader(`<span>Карточка · ID ${esc(id)}</span>`)}
+    const friendly =
+      res.status === 404
+        ? `Машина №${id} не найдена в базе парка.`
+        : res.error
+    vehicleDetailEl.innerHTML = `
+      ${renderDetailChrome()}
+      <h2 class="detail-plate">Машина №${esc(id)}</h2>
       <div id="card-error" class="banner error" role="alert">
-        <span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>
+        ${formatErrorHtml(res, friendly)}
       </div>
     `
-    bindCardActions()
+    bindDetailClose()
     renderIcons()
     return
   }
@@ -812,33 +790,35 @@ async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } 
 
   const activePill = v.active
     ? '<span class="pill ok">Активен</span>'
-    : '<span class="pill muted">Неактивен</span>'
+    : '<span class="pill muted">Снят с линии</span>'
 
   let positionHtml = ''
   if (p) {
     const age = getAgeInfo(p.generated_at)
+    const canFocus = Math.abs(p.latitude) <= 85
     positionHtml = `
       <div class="pos-block">
-        <div class="pos-head">
+        <div class="pos-top">
           <div class="pos-line">
             ${PIN_ICON}
             <span class="mono">${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}</span>
           </div>
-          <button id="card-pan" type="button" class="pos-focus-btn" title="Приблизить к машине на карте">
-            ${CROSSHAIR_ICON}
-            <span>На карте</span>
-          </button>
+          ${
+            canFocus
+              ? `<button id="card-focus-map" type="button" class="btn-ghost btn-sm">${CROSSHAIR_ICON}<span>На карте</span></button>`
+              : ''
+          }
         </div>
         <div class="pos-meta">
-          ${esc(formatTimestamp(p.generated_at))} (<span data-card-ts="${esc(p.generated_at)}">${esc(age.text)}</span>) · ревизия #${esc(p.revision)}
+          Сигнал: ${esc(formatTimestamp(p.generated_at))} (<span data-card-ts="${esc(p.generated_at)}">${esc(age.text)}</span>)<span class="inspector-only"> · ревизия #${esc(p.revision)}</span>
         </div>
       </div>
     `
-    if (pan && Math.abs(p.latitude) <= 85) {
+    if (pan && canFocus) {
       map.easeTo({
         center: [p.longitude, p.latitude],
-        zoom: Math.max(map.getZoom(), 15.6),
-        duration: motionDuration(420),
+        zoom: Math.max(map.getZoom(), 15.2),
+        duration: prefersReducedMotion ? 0 : 420,
       })
     }
   } else {
@@ -846,40 +826,73 @@ async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } 
       <div class="pos-block missing" data-position="null">
         <div class="pos-line">
           ${CLOCK_ICON}
-          <span>Свежей координаты нет (<code>position = null</code>)</span>
+          <span>Нет свежей геопозиции <code class="inspector-only">position = null</code></span>
         </div>
-        <div class="pos-meta">Позиция отсутствует в кэше или старше 5 минут.</div>
+        <div class="pos-meta">Сигнал отсутствует или старше 5 минут — машина не отображается на карте.</div>
       </div>
     `
   }
 
-  cardEl.innerHTML = `
-    ${renderCardHeader(`<span>${esc(transportKindLabel(v.transport_kind))} · ID ${esc(v.id)}</span>${activePill}`)}
-    <h2>${esc(v.registration_no)}</h2>
+  vehicleDetailEl.innerHTML = `
+    ${renderDetailChrome()}
+    <div class="detail-head">
+      <span class="detail-sub">${esc(transportKindLabel(v.transport_kind))} · №${esc(v.id)}</span>
+      ${activePill}
+    </div>
+    <h2 class="detail-plate">${esc(v.registration_no)}</h2>
     ${positionHtml}
-    <div class="spec">
-      <div class="spec-item">Вместимость<b>${esc(v.capacity)} мест</b></div>
-      <div class="spec-item">Допуск до<b>${esc(formatDate(v.admitted_until))}</b></div>
+    <div class="spec-grid">
+      <div class="spec-tile">Вместимость<b>${esc(v.capacity)} мест</b></div>
+      <div class="spec-tile">Допуск до<b>${esc(formatDate(v.admitted_until))}</b></div>
+    </div>
+    <div class="detail-actions">
+      <button id="detail-to-schedule" type="button" class="detail-link-btn">
+        <span><i data-lucide="calendar-clock" aria-hidden="true"></i>Расписание и выпуск нарядов</span>
+        <i data-lucide="chevron-right" aria-hidden="true"></i>
+      </button>
+      <button id="detail-to-inspection" type="button" class="detail-link-btn">
+        <span><i data-lucide="wrench" aria-hidden="true"></i>Записать осмотр оборудования</span>
+        <i data-lucide="chevron-right" aria-hidden="true"></i>
+      </button>
     </div>
   `
-  bindCardActions(p)
-  renderFleet({ fit: false, focus: focusRow })
+  bindDetailClose()
+
+  $('#card-focus-map')?.addEventListener('click', () => {
+    if (!p) return
+    map.easeTo({
+      center: [p.longitude, p.latitude],
+      zoom: Math.max(map.getZoom(), 16),
+      duration: prefersReducedMotion ? 0 : 450,
+    })
+  })
+
+  $('#detail-to-schedule')?.addEventListener('click', () => {
+    activateTab('tab-schedule', { focus: true })
+  })
+
+  $('#detail-to-inspection')?.addEventListener('click', () => {
+    activateTab('tab-inspections', { focus: true })
+    $('#insp-device-id')?.focus()
+  })
+
+  renderFleet({ fit: false })
 }
 
-function closeVehicleCard() {
+function closeVehicleDetail() {
   const prevId = selectedVehicleId
   selectedVehicleId = null
   selectedOverview = null
-  cardEl.hidden = true
-  cardEl.innerHTML = ''
+  syncSidebarLayout()
+  vehicleDetailEl.innerHTML = ''
   renderFleet({ fit: false })
   if (prevId !== null) {
     rowsEl.querySelector(`[data-id="${prevId}"]`)?.focus()
   }
 }
 
-function moveCenter(coords) {
-  searchCenter = { lat: coords.lat, lng: coords.lng }
+function moveCenter(latLng) {
+  searchCenter = { lat: latLng.lat, lng: latLng.lng }
   $('#here').hidden = true
   updateCenterLabel()
   loadNearby({ fit: true, updateCircle: true })
@@ -892,7 +905,15 @@ $('#here').addEventListener('click', () => {
 })
 $('#fleet-refresh').addEventListener('click', () => loadNearby({ fit: false }))
 radiusEl.addEventListener('change', () => loadNearby({ fit: true, updateCircle: true }))
-filterEl.addEventListener('input', () => renderFleet({ fit: false }))
+searchEl.addEventListener('input', () => renderFleet({ fit: false }))
+
+$('#fleet-search-form').addEventListener('submit', e => {
+  e.preventDefault()
+  const q = searchEl.value.trim()
+  if (/^\d+$/.test(q) && Number(q) > 0) {
+    openVehicleOverview(Number(q), { pan: true })
+  }
+})
 
 toggle3dEl.addEventListener('click', () => {
   is3DMode = !is3DMode
@@ -901,36 +922,72 @@ toggle3dEl.addEventListener('click', () => {
   map.easeTo({
     pitch: is3DMode ? DEFAULT_3D_PITCH : 0,
     bearing: is3DMode ? DEFAULT_3D_BEARING : 0,
-    duration: motionDuration(420),
+    duration: prefersReducedMotion ? 0 : 420,
   })
 })
 
 $('#zoom-in').addEventListener('click', () => {
-  map.zoomIn({ duration: motionDuration(220) })
+  map.zoomIn({ duration: prefersReducedMotion ? 0 : 220 })
 })
 
 $('#zoom-out').addEventListener('click', () => {
-  map.zoomOut({ duration: motionDuration(220) })
+  map.zoomOut({ duration: prefersReducedMotion ? 0 : 220 })
 })
 
 compassBtnEl.addEventListener('click', () => {
   map.easeTo({
     bearing: 0,
-    duration: motionDuration(340),
+    pitch: is3DMode ? DEFAULT_3D_PITCH : 0,
+    duration: prefersReducedMotion ? 0 : 320,
   })
 })
 
-$('#overview-form').addEventListener('submit', e => {
-  e.preventDefault()
-  openVehicleOverview(overviewIdEl.value.trim(), { pan: true })
+map.on('move', spreadOverlappingPins)
+map.on('zoom', spreadOverlappingPins)
+map.on('pitch', spreadOverlappingPins)
+map.on('rotate', () => {
+  syncCompassUI()
+  spreadOverlappingPins()
+})
+map.on('moveend', () => {
+  syncCompassUI()
+  spreadOverlappingPins()
+  const c = map.getCenter()
+  const dist = haversineMeters({ lat: c.lat, lng: c.lng }, searchCenter)
+  $('#here').hidden = dist < 60
 })
 
-map.on('move', scheduleSpreadPins)
-map.on('rotate', syncCompassUI)
-map.on('dragend', () => {
-  const c = map.getCenter()
-  const distM = haversineMeters({ lat: c.lat, lng: c.lng }, searchCenter)
-  $('#here').hidden = distM < 40
+map.on('error', e => {
+  const status = e?.error?.status
+  if (status === 0 || (status && status >= 400)) {
+    vectorTileErrors += 1
+    if (vectorTileErrors >= 3) {
+      tileErrorEl.hidden = false
+    }
+  }
+})
+
+map.on('style.load', () => {
+  ensureSearchAreaLayers()
+  sync3DLayerVisibility()
+  spreadOverlappingPins()
+})
+
+async function applyVectorStyle({ fitInitial = false } = {}) {
+  const { style, offline } = await loadRussianVectorStyle({ isDark: isDarkMap })
+  tileErrorEl.hidden = !offline
+  map.setStyle(style)
+  if (fitInitial) {
+    map.once('style.load', () => {
+      fitToSearchArea({ animate: false })
+      spreadOverlappingPins()
+    })
+  }
+}
+
+darkSchemeMedia.addEventListener('change', e => {
+  isDarkMap = e.matches
+  applyVectorStyle({ fitInitial: false })
 })
 
 rowsEl.addEventListener('keydown', e => {
@@ -946,17 +1003,18 @@ document.addEventListener('keydown', e => {
     e.key === 'Escape' &&
     activeTabId === 'tab-fleet' &&
     selectedVehicleId !== null &&
-    e.target !== filterEl &&
-    e.target !== overviewIdEl
+    e.target !== searchEl
   ) {
-    closeVehicleCard()
+    closeVehicleDetail()
   }
 })
 
 /* =========================
-   Tab 2: Schedule & Release
+   Tab 2: Schedule & Duty Release
    ========================= */
 const scheduleFormEl = $('#schedule-form')
+const scheduleStartDateEl = $('#schedule-start-date')
+const scheduleEndDateEl = $('#schedule-end-date')
 const scheduleStartEl = $('#schedule-start')
 const scheduleEndEl = $('#schedule-end')
 const scheduleSubmitEl = $('#schedule-submit')
@@ -965,10 +1023,79 @@ const scheduleTimingEl = $('#schedule-timing')
 const scheduleSeqEl = $('#schedule-seq')
 const scheduleErrorEl = $('#schedule-error')
 const scheduleTbodyEl = $('#schedule-tbody')
+const scheduleMobileCardsEl = $('#schedule-mobile-cards')
 const scheduleStaleHintEl = $('#schedule-stale-hint')
 const scheduleStaleTextEl = $('#schedule-stale-text')
+const presetButtons = Array.from(document.querySelectorAll('.preset-chip'))
 
 let scheduleRequestCount = 0
+
+function syncDatesToIso() {
+  if (scheduleStartDateEl.value) {
+    scheduleStartEl.value = `${scheduleStartDateEl.value}T00:00:00Z`
+  }
+  if (scheduleEndDateEl.value) {
+    scheduleEndEl.value = `${scheduleEndDateEl.value}T00:00:00Z`
+  }
+}
+
+scheduleStartDateEl.addEventListener('change', () => {
+  syncDatesToIso()
+  presetButtons.forEach(b => b.setAttribute('aria-pressed', 'false'))
+})
+
+scheduleEndDateEl.addEventListener('change', () => {
+  syncDatesToIso()
+  presetButtons.forEach(b => b.setAttribute('aria-pressed', 'false'))
+})
+
+for (const btn of presetButtons) {
+  btn.addEventListener('click', () => {
+    presetButtons.forEach(b => b.setAttribute('aria-pressed', String(b === btn)))
+    const preset = btn.dataset.preset
+    if (preset === 'demo') {
+      scheduleStartDateEl.value = '2026-09-22'
+      scheduleEndDateEl.value = '2026-09-23'
+    } else if (preset === 'today') {
+      const today = new Date()
+      const tomorrow = new Date(today)
+      tomorrow.setDate(today.getDate() + 1)
+      scheduleStartDateEl.value = formatISODate(today)
+      scheduleEndDateEl.value = formatISODate(tomorrow)
+    } else if (preset === 'week') {
+      const start = new Date('2026-09-22T00:00:00Z')
+      const end = new Date('2026-09-29T00:00:00Z')
+      scheduleStartDateEl.value = formatISODate(start)
+      scheduleEndDateEl.value = formatISODate(end)
+    }
+    syncDatesToIso()
+    loadSchedule()
+  })
+}
+
+function updateScheduleKpis(rows) {
+  const totals = rows.reduce(
+    (acc, r) => {
+      acc.planned += Number(r.planned_trips || 0)
+      acc.pending += Number(r.pending_trips || 0)
+      acc.unreleased += Number(r.unreleased_trips || 0)
+      acc.done += Number(r.done_trips || 0)
+      if (r.percent_on_time !== null && r.percent_on_time !== undefined) {
+        acc.pctSum += Number(r.percent_on_time)
+        acc.pctCount += 1
+      }
+      return acc
+    },
+    { planned: 0, pending: 0, unreleased: 0, done: 0, pctSum: 0, pctCount: 0 }
+  )
+
+  $('#kpi-planned').textContent = String(totals.planned)
+  $('#kpi-pending').textContent = String(totals.pending)
+  $('#kpi-unreleased').textContent = String(totals.unreleased)
+  $('#kpi-done').textContent = totals.pctCount
+    ? `${totals.done} · ${(totals.pctSum / totals.pctCount).toFixed(0)}%`
+    : `${totals.done}`
+}
 
 async function loadSchedule() {
   const start = scheduleStartEl.value.trim()
@@ -990,17 +1117,19 @@ async function loadSchedule() {
   scheduleTimingEl.textContent = `Server-Timing: ${res.timing || '—'}`
 
   if (!res.ok) {
-    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
-    showBanner(scheduleErrorEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
+    showBanner(scheduleErrorEl, 'error', formatErrorHtml(res))
     return
   }
 
   scheduleStaleHintEl.hidden = true
   const rows = Array.isArray(res.data) ? res.data : []
+  updateScheduleKpis(rows)
 
   if (!rows.length) {
     scheduleTbodyEl.innerHTML =
-      '<tr><td colspan="9" class="empty-cell">За выбранный период рейсов не найдено.</td></tr>'
+      '<tr><td colspan="9" class="empty-cell">За выбранный период рейсов нет.</td></tr>'
+    scheduleMobileCardsEl.innerHTML =
+      '<div class="route-card empty-cell">За выбранный период рейсов нет.</div>'
     return
   }
 
@@ -1013,7 +1142,7 @@ async function loadSchedule() {
       const pendingClass = r.pending_trips > 0 ? 'num pending-hot' : 'num'
       return `
         <tr>
-          <td><span class="route-cell"><b>${esc(r.number)}</b><small>#${esc(r.route_id)}</small></span></td>
+          <td><span class="route-cell"><b>${esc(r.number)}</b><small class="inspector-only">#${esc(r.route_id)}</small></span></td>
           <td class="num">${esc(r.planned_trips)}</td>
           <td class="num">${esc(r.done_trips)}</td>
           <td class="num">${esc(r.failed_trips)}</td>
@@ -1023,6 +1152,31 @@ async function loadSchedule() {
           <td class="num">${esc(pct)}</td>
           <td class="num">${esc(r.unreliable_points)}</td>
         </tr>
+      `
+    })
+    .join('')
+
+  scheduleMobileCardsEl.innerHTML = rows
+    .map(r => {
+      const pct =
+        r.percent_on_time === null || r.percent_on_time === undefined
+          ? '—'
+          : `${Number(r.percent_on_time).toFixed(1)}%`
+      return `
+        <div class="route-card">
+          <div class="route-card-head">
+            <b>Маршрут ${esc(r.number)}</b>
+            <span class="detail-sub">Вовремя: ${esc(pct)}</span>
+          </div>
+          <div class="route-card-grid">
+            <div class="route-metric">План<b>${esc(r.planned_trips)}</b></div>
+            <div class="route-metric ${r.pending_trips > 0 ? 'hot' : ''}">Ожидают<b>${esc(r.pending_trips)}</b></div>
+            <div class="route-metric">Не выпущено<b>${esc(r.unreleased_trips)}</b></div>
+            <div class="route-metric">Выполнено<b>${esc(r.done_trips)}</b></div>
+            <div class="route-metric">Срывы<b>${esc(r.failed_trips)}</b></div>
+            <div class="route-metric">Проверка<b>${esc(r.review_trips)}</b></div>
+          </div>
+        </div>
       `
     })
     .join('')
@@ -1037,26 +1191,48 @@ $('#schedule-refresh-after-release').addEventListener('click', () => {
   loadSchedule()
 })
 
+/* Duty Release */
 const releaseFormEl = $('#release-form')
+const releaseDutySelectEl = $('#release-duty-select')
+const releaseCustomDutyWrapEl = $('#release-custom-duty-wrap')
 const releaseDutyIdEl = $('#release-duty-id')
+const releaseTimeLocalEl = $('#release-time-local')
 const releaseActorIdEl = $('#release-actor-id')
 const releaseAtTimeEl = $('#release-at-time')
 const releaseSubmitEl = $('#release-submit')
 const releaseResultEl = $('#release-result')
+const actorLabelEl = $('#actor-label')
+
+releaseDutySelectEl.addEventListener('change', () => {
+  const isCustom = releaseDutySelectEl.value === 'custom'
+  releaseCustomDutyWrapEl.hidden = !isCustom
+  if (!isCustom) {
+    releaseDutyIdEl.value = releaseDutySelectEl.value
+  }
+})
+
+releaseTimeLocalEl.addEventListener('change', () => {
+  if (releaseTimeLocalEl.value) {
+    releaseAtTimeEl.value = localDatetimeToNskIso(releaseTimeLocalEl.value)
+  }
+})
+
+releaseActorIdEl.addEventListener('input', () => {
+  actorLabelEl.textContent = `Диспетчер #${releaseActorIdEl.value || '—'}`
+})
 
 releaseFormEl.addEventListener('submit', async e => {
   e.preventDefault()
 
-  const dutyIdRaw = releaseDutyIdEl.value.trim()
+  const dutyIdRaw =
+    releaseDutySelectEl.value === 'custom'
+      ? releaseDutyIdEl.value.trim()
+      : releaseDutySelectEl.value
   const actorIdRaw = releaseActorIdEl.value.trim()
   const atTime = releaseAtTimeEl.value.trim()
 
   if (!dutyIdRaw || !actorIdRaw || !atTime) {
-    showBanner(
-      releaseResultEl,
-      'error',
-      '<span>Заполните <code>duty_id</code>, <code>actor_id</code> и <code>at_time</code>.</span>'
-    )
+    showBanner(releaseResultEl, 'error', '<span>Укажите номер наряда и время выпуска.</span>')
     return
   }
 
@@ -1075,18 +1251,25 @@ releaseFormEl.addEventListener('submit', async e => {
   releaseSubmitEl.disabled = false
 
   if (!res.ok) {
-    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
-    showBanner(releaseResultEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
+    const friendly =
+      res.status === 409
+        ? `Наряд #${dutyIdRaw} уже выпущен на линию или не готов к выходу.`
+        : res.status === 404
+          ? `Наряд #${dutyIdRaw} не найден.`
+          : res.status === 403
+            ? 'У выбранного сотрудника нет прав диспетчера.'
+            : res.error
+    showBanner(releaseResultEl, 'error', formatErrorHtml(res, friendly))
     return
   }
 
   showBanner(
     releaseResultEl,
     'success',
-    `<span><b>HTTP ${res.status}</b> · Наряд #${esc(res.data.duty_id)} выпущен · статус <code>${esc(res.data.status)}</code></span>`
+    `<span><code class="inspector-only">HTTP ${res.status} · ${esc(res.data.status)}</code> Наряд #${esc(res.data.duty_id)} выпущен на линию.</span>`
   )
 
-  scheduleStaleTextEl.textContent = `Наряд #${res.data.duty_id} переведён в ${res.data.status} — повторите расписание, чтобы увидеть смену версии (X-Cache: MISS) и pending_trips.`
+  scheduleStaleTextEl.innerHTML = `Наряд #${esc(res.data.duty_id)} переведён на линию — обновите сводку расписания<span class="inspector-only"> (X-Cache перейдёт в MISS)</span>.`
   scheduleStaleHintEl.hidden = false
 })
 
@@ -1095,13 +1278,18 @@ releaseFormEl.addEventListener('submit', async e => {
    ========================= */
 const inspFormEl = $('#inspection-form')
 const inspDeviceIdEl = $('#insp-device-id')
-const inspStepEl = $('#insp-step')
+const inspTimeLocalEl = $('#insp-time-local')
+const inspProcedureSelectEl = $('#insp-procedure-select')
+const inspCustomFieldsEl = $('#insp-custom-fields')
 const inspProcedureIdEl = $('#insp-procedure-id')
+const inspStepEl = $('#insp-step')
 const inspObservedAtEl = $('#insp-observed-at')
-const inspOutcomeEl = $('#insp-outcome')
+const inspSymptomsGroupEl = $('#insp-symptoms-group')
 const inspSymptomIdsEl = $('#insp-symptom-ids')
+const symptomNoResponseEl = $('#symptom-no-response')
 const inspSubmitEl = $('#inspection-submit')
 const inspResultEl = $('#inspection-result')
+const outcomeButtons = Array.from(document.querySelectorAll('.seg-option[data-outcome]'))
 
 const symptomsFormEl = $('#symptoms-form')
 const symptomsDeviceIdEl = $('#symptoms-device-id')
@@ -1112,13 +1300,44 @@ const symptomsTimingEl = $('#symptoms-timing')
 const symptomsErrorEl = $('#symptoms-error')
 const symptomsTbodyEl = $('#symptoms-tbody')
 
-function syncSymptomsInputState() {
-  const isPass = inspOutcomeEl.value === 'pass'
-  inspSymptomIdsEl.disabled = isPass
+let currentOutcome = 'fault'
+
+function syncInspCustomFieldsVisibility() {
+  const isCustomProc = inspProcedureSelectEl.value === 'custom'
+  const isInspector = document.body.dataset.inspector === 'true'
+  inspCustomFieldsEl.hidden = !(isCustomProc || isInspector)
 }
 
-inspOutcomeEl.addEventListener('change', syncSymptomsInputState)
-syncSymptomsInputState()
+function setOutcome(outcome) {
+  currentOutcome = outcome
+  for (const btn of outcomeButtons) {
+    btn.setAttribute('aria-checked', String(btn.dataset.outcome === outcome))
+  }
+  inspSymptomsGroupEl.hidden = outcome !== 'fault'
+}
+
+for (const btn of outcomeButtons) {
+  btn.addEventListener('click', () => setOutcome(btn.dataset.outcome))
+}
+
+inspProcedureSelectEl.addEventListener('change', () => {
+  if (inspProcedureSelectEl.value !== 'custom') {
+    const [procId, step] = inspProcedureSelectEl.value.split('|')
+    inspProcedureIdEl.value = procId
+    inspStepEl.value = step
+  }
+  syncInspCustomFieldsVisibility()
+})
+
+inspTimeLocalEl.addEventListener('change', () => {
+  if (inspTimeLocalEl.value) {
+    inspObservedAtEl.value = localDatetimeToNskIso(inspTimeLocalEl.value)
+  }
+})
+
+symptomNoResponseEl.addEventListener('change', () => {
+  inspSymptomIdsEl.value = symptomNoResponseEl.checked ? symptomNoResponseEl.value : ''
+})
 
 async function loadSymptoms() {
   const deviceRaw = symptomsDeviceIdEl.value.trim()
@@ -1132,30 +1351,38 @@ async function loadSymptoms() {
   symptomsTimingEl.textContent = `Server-Timing: ${res.timing || '—'}`
 
   if (!res.ok) {
-    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
-    showBanner(symptomsErrorEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
+    showBanner(symptomsErrorEl, 'error', formatErrorHtml(res))
     return
   }
 
   const rows = Array.isArray(res.data) ? res.data : []
-  symptomsCountEl.textContent = `Записей: ${rows.length}`
+  symptomsCountEl.textContent = `Видов: ${rows.length}`
 
   if (!rows.length) {
-    const scope = deviceRaw ? `для прибора ${esc(deviceRaw)}` : 'по всем приборам'
-    symptomsTbodyEl.innerHTML = `<tr><td colspan="3" class="empty-cell">Симптомов неисправностей ${scope} пока нет.</td></tr>`
+    const scope = deviceRaw ? `по прибору №${esc(deviceRaw)}` : 'по парку'
+    symptomsTbodyEl.innerHTML = `<tr><td colspan="3" class="empty-cell">Неисправностей ${scope} пока не зафиксировано.</td></tr>`
     return
   }
 
+  const maxCount = Math.max(1, ...rows.map(r => Number(r.count || 0)))
+
   symptomsTbodyEl.innerHTML = rows
-    .map(
-      row => `
-      <tr>
-        <td><b>${esc(row.label)}</b></td>
-        <td class="num"><span class="count-badge">${esc(row.count)}</span></td>
-        <td class="mono">${esc(row.symptomId)}</td>
-      </tr>
-    `
-    )
+    .map(row => {
+      const count = Number(row.count || 0)
+      const pct = Math.max(8, Math.round((count / maxCount) * 100))
+      return `
+        <tr>
+          <td><b>${esc(row.label)}</b></td>
+          <td class="num">
+            <span class="symptom-bar-cell">
+              <span class="symptom-bar" aria-hidden="true"><span style="width:${pct}%"></span></span>
+              <b>${esc(count)}</b>
+            </span>
+          </td>
+          <td class="mono inspector-col">${esc(row.symptomId)}</td>
+        </tr>
+      `
+    })
     .join('')
 }
 
@@ -1176,21 +1403,24 @@ inspFormEl.addEventListener('submit', async e => {
   const procedureId = inspProcedureIdEl.value.trim()
   const observedAt = inspObservedAtEl.value.trim()
   const step = inspStepEl.value.trim()
-  const outcome = inspOutcomeEl.value
-  const symptomIds =
-    outcome === 'pass'
-      ? []
-      : inspSymptomIdsEl.value
-          .split(/[\s,;]+/)
-          .map(s => s.trim())
-          .filter(Boolean)
+  const outcome = currentOutcome
+
+  let symptomIds = []
+  if (outcome === 'fault') {
+    const rawIds = inspSymptomIdsEl.value
+      .split(/[\s,;]+/)
+      .map(s => s.trim())
+      .filter(Boolean)
+    symptomIds = rawIds.length ? rawIds : symptomNoResponseEl.checked ? [symptomNoResponseEl.value] : []
+  }
 
   if (!deviceIdRaw || !procedureId || !observedAt || !step) {
-    showBanner(
-      inspResultEl,
-      'error',
-      '<span>Заполните обязательные поля осмотра: <code>deviceId</code>, <code>procedureId</code>, <code>observedAt</code> и <code>step</code>.</span>'
-    )
+    showBanner(inspResultEl, 'error', '<span>Заполните номер прибора, регламент и время осмотра.</span>')
+    return
+  }
+
+  if (outcome === 'fault' && !symptomIds.length) {
+    showBanner(inspResultEl, 'error', '<span>Отметьте хотя бы один симптом неисправности.</span>')
     return
   }
 
@@ -1201,13 +1431,7 @@ inspFormEl.addEventListener('submit', async e => {
     deviceId: Number(deviceIdRaw),
     procedureId,
     observedAt,
-    findings: [
-      {
-        step,
-        outcome,
-        symptomIds,
-      },
-    ],
+    findings: [{ step, outcome, symptomIds }],
   }
 
   const res = await apiFetch('/inspections', {
@@ -1219,23 +1443,27 @@ inspFormEl.addEventListener('submit', async e => {
   inspSubmitEl.disabled = false
 
   if (!res.ok) {
-    const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
-    showBanner(inspResultEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
+    showBanner(inspResultEl, 'error', formatErrorHtml(res))
     return
   }
 
   showBanner(
     inspResultEl,
     'success',
-    `<span><b>HTTP ${res.status}</b> · Осмотр сохранён · <code>id = ${esc(res.data.id)}</code></span>`
+    `<span><code class="inspector-only">HTTP ${res.status} · id = ${esc(res.data.id)}</code> Осмотр прибора №${esc(deviceIdRaw)} сохранён.</span>`
   )
 
   loadSymptoms()
 })
 
-/* Initial boot */
+/* =========================
+   Initial Boot
+   ========================= */
 renderIcons()
 sync3DButtonUI()
 syncCompassUI()
+syncSidebarLayout()
+syncInspCustomFieldsVisibility()
 updateCenterLabel()
+applyVectorStyle({ fitInitial: true })
 loadNearby({ fit: false, updateCircle: true })

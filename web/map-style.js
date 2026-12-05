@@ -8,19 +8,23 @@ const RU_TEXT_FIELD = [
   ['get', 'name:latin'],
 ]
 
-export const FALLBACK_MAP_STYLE = {
-  version: 8,
-  name: 'Offline fallback',
-  sources: {},
-  layers: [
-    {
-      id: 'background',
-      type: 'background',
-      paint: {
-        'background-color': '#eef2f6',
+let cachedRawStyle = null
+
+export function createFallbackStyle(isDark = false) {
+  return {
+    version: 8,
+    name: 'Offline fallback',
+    sources: {},
+    layers: [
+      {
+        id: 'background',
+        type: 'background',
+        paint: {
+          'background-color': isDark ? '#121820' : '#eef1f5',
+        },
       },
-    },
-  ],
+    ],
+  }
 }
 
 function usesMultilingualName(textField) {
@@ -33,73 +37,120 @@ function usesMultilingualName(textField) {
   )
 }
 
-function tuneLibertyStyle(style) {
+export function tuneLibertyStyle(style, isDark = false) {
   const layers = []
   let hasHousenumberLayer = false
 
   for (const rawLayer of style.layers || []) {
     const layer = structuredClone(rawLayer)
+    const id = layer.id || ''
 
-    if (layer.id === 'housenumber') {
+    if (id === 'housenumber') {
       hasHousenumberLayer = true
     }
 
-    if (layer.id === 'background' && layer.paint) {
-      layer.paint['background-color'] = '#f4f3ef'
+    // Muted Apple Maps / 2GIS emphasis palette (light & dark)
+    if (id === 'background' && layer.paint) {
+      layer.paint['background-color'] = isDark ? '#121820' : '#f3f2ee'
     }
 
-    if (layer.id === 'building') {
+    if (isDark && layer.type === 'fill') {
+      if (layer.paint?.['fill-pattern']) {
+        delete layer.paint['fill-pattern']
+        layer.paint['fill-color'] = '#16202a'
+        layer.paint['fill-opacity'] = 0.65
+      }
+      if (id.includes('water')) {
+        layer.paint = { ...layer.paint, 'fill-color': '#122436' }
+      } else if (id.includes('park') || id.includes('grass') || id.includes('wood') || id.includes('landcover')) {
+        layer.paint = { ...layer.paint, 'fill-color': '#16241f', 'fill-opacity': 0.85 }
+      } else if (id.includes('landuse') || id.includes('residential') || id.includes('industrial')) {
+        layer.paint = { ...layer.paint, 'fill-color': '#171e28', 'fill-opacity': 0.65 }
+      }
+    }
+
+    if (isDark && layer.type === 'line') {
+      if (id.includes('water')) {
+        layer.paint = { ...layer.paint, 'line-color': '#162b40' }
+      } else if (id.includes('casing')) {
+        layer.paint = { ...layer.paint, 'line-color': '#10161e' }
+      } else if (id.includes('motorway') || id.includes('trunk') || id.includes('primary')) {
+        layer.paint = { ...layer.paint, 'line-color': '#313f52' }
+      } else if (id.includes('secondary') || id.includes('tertiary') || id.includes('road') || id.includes('street') || id.includes('highway')) {
+        layer.paint = { ...layer.paint, 'line-color': '#232e3d' }
+      } else if (id.includes('rail')) {
+        layer.paint = { ...layer.paint, 'line-color': '#2c394b' }
+      }
+    }
+
+    if (id === 'building') {
       delete layer.maxzoom
       layer.minzoom = 13
       layer.paint = {
         ...layer.paint,
-        'fill-color': '#e7e4dc',
-        'fill-outline-color': [
-          'interpolate',
-          ['linear'],
-          ['zoom'],
-          13,
-          'rgba(186, 179, 166, 0.35)',
-          15,
-          '#cfc9bd',
-        ],
+        'fill-color': isDark ? '#1b232e' : '#e8e5de',
+        'fill-outline-color': isDark
+          ? 'rgba(56, 70, 88, 0.55)'
+          : [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              13,
+              'rgba(186, 179, 166, 0.35)',
+              15,
+              '#d2ccc1',
+            ],
       }
     }
 
-    if (layer.id === 'building-3d') {
-      layer.minzoom = 13.5
+    if (id === 'building-3d') {
+      layer.minzoom = 13.2
       layer.paint = {
         ...layer.paint,
-        'fill-extrusion-color': [
-          'interpolate',
-          ['linear'],
-          ['coalesce', ['get', 'render_height'], 10],
-          0,
-          '#ece9e2',
-          16,
-          '#e4e0d7',
-          40,
-          '#d9d4c9',
-          85,
-          '#ccc6b9',
-        ],
+        'fill-extrusion-color': isDark
+          ? [
+              'interpolate',
+              ['linear'],
+              ['coalesce', ['get', 'render_height'], 10],
+              0,
+              '#1c2531',
+              18,
+              '#222d3c',
+              45,
+              '#283546',
+              85,
+              '#304054',
+            ]
+          : [
+              'interpolate',
+              ['linear'],
+              ['coalesce', ['get', 'render_height'], 10],
+              0,
+              '#edeae3',
+              16,
+              '#e5e1d8',
+              40,
+              '#dbd6cc',
+              85,
+              '#cfc9bd',
+            ],
         'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
         'fill-extrusion-height': [
           'interpolate',
           ['linear'],
           ['zoom'],
-          13.5,
+          13.2,
           0,
-          14.2,
+          13.9,
           ['coalesce', ['get', 'render_height'], 6],
         ],
         'fill-extrusion-opacity': [
           'interpolate',
           ['linear'],
           ['zoom'],
-          13.5,
+          13.2,
           0,
-          14.3,
+          14.0,
           0.9,
           16,
           0.94,
@@ -108,33 +159,59 @@ function tuneLibertyStyle(style) {
       }
     }
 
-    if (layer.type === 'symbol' && layer.layout?.['text-field']) {
-      if (usesMultilingualName(layer.layout['text-field'])) {
+    if (layer.type === 'symbol') {
+      if (layer.layout?.['text-field'] && usesMultilingualName(layer.layout['text-field'])) {
         layer.layout['text-field'] = RU_TEXT_FIELD
       }
 
-      if (layer.id === 'highway-name-major' || layer.id === 'highway-name-minor') {
+      // Silence competing blue bus-stop icons from OSM so live fleet pins stand out unmistakably
+      if (id === 'poi_transit') {
+        if (layer.layout) {
+          delete layer.layout['icon-image']
+          layer.layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 14, 10, 17, 11.5]
+        }
+        layer.minzoom = Math.max(layer.minzoom || 14, 14.5)
         layer.paint = {
           ...layer.paint,
-          'text-color': '#2b3848',
-          'text-halo-color': 'rgba(255, 255, 255, 0.94)',
+          'text-color': isDark ? '#7c8ea3' : '#64748b',
+          'text-opacity': 0.78,
+          'text-halo-color': isDark ? 'rgba(18, 24, 32, 0.9)' : 'rgba(255, 255, 255, 0.92)',
+          'text-halo-width': 1.2,
+        }
+      } else if (id.startsWith('poi_')) {
+        // Muted POI icons & text (Apple HIG: muted map emphasis)
+        layer.paint = {
+          ...layer.paint,
+          'icon-opacity': isDark ? 0.55 : 0.62,
+          'text-opacity': isDark ? 0.72 : 0.78,
+          ...(isDark
+            ? {
+                'text-color': '#94a3b8',
+                'text-halo-color': 'rgba(18, 24, 32, 0.9)',
+                'text-halo-width': 1.2,
+              }
+            : {}),
+        }
+      } else if (id === 'highway-name-major' || id === 'highway-name-minor') {
+        layer.paint = {
+          ...layer.paint,
+          'text-color': isDark ? '#cbd5e1' : '#334155',
+          'text-halo-color': isDark ? 'rgba(18, 24, 32, 0.92)' : 'rgba(255, 255, 255, 0.94)',
           'text-halo-width': 1.4,
         }
-      }
-
-      if (layer.id === 'poi_transit') {
+      } else if (isDark && layer.layout?.['text-field']) {
         layer.paint = {
           ...layer.paint,
-          'text-color': '#184b96',
-          'text-halo-color': 'rgba(255, 255, 255, 0.94)',
-          'text-halo-width': 1.35,
+          'text-color': '#cbd5e1',
+          'text-halo-color': 'rgba(18, 24, 32, 0.92)',
+          'text-halo-width': 1.3,
         }
       }
     }
 
     layers.push(layer)
 
-    if (layer.id === 'building-3d' && !hasHousenumberLayer && style.sources?.openmaptiles) {
+    if (id === 'building-3d' && !hasHousenumberLayer && style.sources?.openmaptiles) {
       layers.push({
         id: 'housenumber',
         type: 'symbol',
@@ -149,8 +226,8 @@ function tuneLibertyStyle(style) {
           'text-padding': 4,
         },
         paint: {
-          'text-color': '#6f6b63',
-          'text-halo-color': 'rgba(255, 255, 255, 0.88)',
+          'text-color': isDark ? '#7c8ca1' : '#78716c',
+          'text-halo-color': isDark ? 'rgba(18, 24, 32, 0.88)' : 'rgba(255, 255, 255, 0.88)',
           'text-halo-width': 1.2,
           'text-opacity': ['interpolate', ['linear'], ['zoom'], 16.2, 0, 16.8, 0.85],
         },
@@ -163,15 +240,22 @@ function tuneLibertyStyle(style) {
     ...style,
     light: {
       anchor: 'viewport',
-      color: '#ffffff',
-      intensity: 0.32,
+      color: isDark ? '#9db4d0' : '#ffffff',
+      intensity: isDark ? 0.28 : 0.32,
       position: [1.25, 210, 38],
     },
     layers,
   }
 }
 
-export async function loadRussianVectorStyle(timeoutMs = 7000) {
+export async function loadRussianVectorStyle({ isDark = false, timeoutMs = 7000 } = {}) {
+  if (cachedRawStyle) {
+    return {
+      style: tuneLibertyStyle(cachedRawStyle, isDark),
+      offline: false,
+    }
+  }
+
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
@@ -182,14 +266,14 @@ export async function loadRussianVectorStyle(timeoutMs = 7000) {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`)
     }
-    const style = await res.json()
+    cachedRawStyle = await res.json()
     return {
-      style: tuneLibertyStyle(style),
+      style: tuneLibertyStyle(cachedRawStyle, isDark),
       offline: false,
     }
   } catch {
     return {
-      style: FALLBACK_MAP_STYLE,
+      style: createFallbackStyle(isDark),
       offline: true,
     }
   } finally {

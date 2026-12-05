@@ -419,8 +419,8 @@ h2 {
 
 #rows {
   overflow: auto;
-  flex: 1;
-  min-height: 95px;
+  flex: 0 1 auto;
+  min-height: 80px;
 }
 
 .empty-list {
@@ -484,9 +484,11 @@ h2 {
 /* Vehicle Overview Card */
 #vehicle-card {
   border-top: 1px solid #cdd6e2;
+  border-bottom: 1px solid var(--line);
   background: #f8fafc;
   padding: 18px 22px;
-  max-height: 50%;
+  flex: 0 0 auto;
+  max-height: 55%;
   overflow: auto;
 }
 
@@ -663,11 +665,6 @@ h2 {
   padding-right: 12px;
 }
 
-#map-refresh {
-  border-left: 1px solid var(--line);
-  padding: 0 12px;
-}
-
 .key,
 #tile-error {
   bottom: 18px;
@@ -700,9 +697,27 @@ h2 {
   margin: 18px !important;
 }
 
+.pin {
+  --ox: 0px;
+  --oy: 0px;
+}
+
+.pin::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px #17253655;
+}
+
 .pin div {
   position: absolute;
-  transform: translate(-50%, -100%);
+  transform: translate(calc(-50% + var(--ox)), calc(-100% + var(--oy)));
   display: flex;
   align-items: center;
   gap: 5px;
@@ -714,7 +729,7 @@ h2 {
   padding: 5px 9px;
   font-weight: 650;
   white-space: nowrap;
-  margin-top: -5px;
+  margin-top: -8px;
 }
 
 .pin div:after {
@@ -761,7 +776,7 @@ h2 {
 }
 
 .schedule-grid {
-  grid-template-columns: minmax(0, 1.8fr) minmax(320px, 0.9fr);
+  grid-template-columns: minmax(0, 1fr) 350px;
 }
 
 .inspections-grid {
@@ -910,7 +925,7 @@ h2 {
 
 .data-table th,
 .data-table td {
-  padding: 11px 13px;
+  padding: 10px 10px;
   text-align: left;
   border-bottom: 1px solid #ebeff5;
   white-space: nowrap;

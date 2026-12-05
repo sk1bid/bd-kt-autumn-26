@@ -78,9 +78,6 @@
             <option value="2">2 км</option>
             <option value="5">5 км</option>
           </select>
-          <button id="map-refresh" type="button" title="Обновить позиции" aria-label="Обновить позиции">
-            <i data-lucide="refresh-cw" aria-hidden="true"></i>
-          </button>
         </div>
         <button id="here" type="button" hidden>Искать здесь</button>
         <div class="key">
@@ -140,7 +137,7 @@
                   <th scope="col" class="num">Ожидают</th>
                   <th scope="col" class="num">Не выпущено</th>
                   <th scope="col" class="num">Вовремя, %</th>
-                  <th scope="col" class="num">Ненадёжных точек</th>
+                  <th scope="col" class="num" title="Ненадёжных точек">Ненадёжных</th>
                 </tr>
               </thead>
               <tbody id="schedule-tbody">

@@ -235,10 +235,17 @@ for (const btn of tabButtons) {
 /* =========================
    Tab 1: Fleet & Leaflet Map
    ========================= */
+const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
 const map = L.map('map', {
   zoomControl: false,
-  zoomSnap: 0.25,
-  zoomAnimation: false,
+  zoomSnap: 1,
+  zoomDelta: 1,
+  zoomAnimation: !prefersReducedMotion,
+  fadeAnimation: !prefersReducedMotion,
+  markerZoomAnimation: !prefersReducedMotion,
+  wheelDebounceTime: 80,
+  wheelPxPerZoomLevel: 120,
 }).setView(ORIGIN, 15)
 
 L.control
@@ -247,6 +254,9 @@ L.control
 
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
+  keepBuffer: 4,
+  updateWhenZooming: false,
+  updateWhenIdle: true,
   attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 })
   .on('loading', () => {
@@ -259,7 +269,8 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 
 L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map)
 
-const layer = L.layerGroup().addTo(map)
+const circleLayer = L.layerGroup().addTo(map)
+const markerLayer = L.layerGroup().addTo(map)
 const rowsEl = $('#rows')
 const cardEl = $('#vehicle-card')
 const filterEl = $('#fleet-filter')
@@ -269,6 +280,7 @@ const overviewIdEl = $('#overview-id')
 
 let searchCenter = ORIGIN
 let nearbyItems = []
+let renderedMarkers = []
 let selectedVehicleId = null
 let selectedOverview = null
 let nearbySeq = 0
@@ -286,12 +298,11 @@ function updateCenterLabel() {
   $('#home span').textContent = isOrigin ? 'Площадь Ленина' : 'Вернуть центр'
 }
 
-function renderFleet({ fit = false, focus = false } = {}) {
+function updateSearchCircle({ fit = false } = {}) {
   const radiusKm = Number(radiusEl.value) || 1
   const radiusMeters = radiusKm * 1000
-  const filterQuery = filterEl.value.trim()
 
-  layer.clearLayers()
+  circleLayer.clearLayers()
 
   const area = L.circle(searchCenter, {
     radius: radiusMeters,
@@ -300,7 +311,7 @@ function renderFleet({ fit = false, focus = false } = {}) {
     dashArray: '6 6',
     fillOpacity: 0.05,
     interactive: false,
-  }).addTo(layer)
+  }).addTo(circleLayer)
 
   L.circleMarker(searchCenter, {
     radius: 7,
@@ -309,11 +320,61 @@ function renderFleet({ fit = false, focus = false } = {}) {
     fillOpacity: 1,
     fillColor: '#165bcc',
     interactive: false,
-  }).addTo(layer)
+  }).addTo(circleLayer)
 
   if (fit) {
-    map.fitBounds(area.getBounds(), { padding: [54, 66], animate: false })
+    map.fitBounds(area.getBounds(), {
+      padding: [54, 66],
+      animate: !prefersReducedMotion,
+    })
   }
+}
+
+function spreadOverlappingPins() {
+  if (!renderedMarkers.length) return
+  const points = renderedMarkers.map(entry => ({
+    ...entry,
+    pt: map.latLngToContainerPoint(entry.latLng),
+    ox: 0,
+    oy: 0,
+  }))
+
+  // Sort left-to-right, then by id for deterministic spread
+  points.sort((a, b) => a.pt.x - b.pt.x || a.id - b.id)
+
+  const MIN_DX = 68
+  const MIN_DY = 34
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      const a = points[i]
+      const b = points[j]
+      const dx = (b.pt.x + b.ox) - (a.pt.x + a.ox)
+      const dy = Math.abs((b.pt.y + b.oy) - (a.pt.y + a.oy))
+      if (Math.abs(dx) < MIN_DX && dy < MIN_DY) {
+        const push = Math.ceil((MIN_DX - Math.abs(dx)) / 2)
+        a.ox -= push
+        b.ox += push
+      }
+    }
+  }
+
+  for (const p of points) {
+    const el = p.marker.getElement()
+    if (!el) continue
+    el.style.setProperty('--ox', `${p.ox}px`)
+    el.style.setProperty('--oy', `${p.oy}px`)
+  }
+}
+
+function renderFleet({ fit = false, focus = false, updateCircle = false } = {}) {
+  const filterQuery = filterEl.value.trim()
+
+  if (updateCircle || fit || circleLayer.getLayers().length === 0) {
+    updateSearchCircle({ fit })
+  }
+
+  markerLayer.clearLayers()
+  renderedMarkers = []
 
   const filtered = nearbyItems
     .filter(item => !filterQuery || String(item.vehicle_id).includes(filterQuery))
@@ -346,12 +407,12 @@ function renderFleet({ fit = false, focus = false } = {}) {
     row.innerHTML = `
       <b>${BUS_ICON}${esc(id)}</b>
       <span>${esc(formatDistance(item.distance_km))}</span>
-      <span class="${age.old ? 'old' : ''}">${age.old ? CLOCK_ICON : ''}${esc(age.text)}</span>
+      <span class="age-cell ${age.old ? 'old' : ''}" data-ts="${esc(item.generated_at)}">${age.old ? CLOCK_ICON : ''}${esc(age.text)}</span>
     `
     rowsEl.append(row)
 
-    const pos = [item.latitude, item.longitude]
-    const marker = L.marker(pos, {
+    const latLng = L.latLng(item.latitude, item.longitude)
+    const marker = L.marker(latLng, {
       keyboard: false,
       bubblingMouseEvents: false,
       zIndexOffset: active ? 1000 : 0,
@@ -362,7 +423,9 @@ function renderFleet({ fit = false, focus = false } = {}) {
           age.old ? `<span>${CLOCK_ICON}${esc(age.text)}</span>` : ''
         }</div>`,
       }),
-    }).addTo(layer)
+    }).addTo(markerLayer)
+
+    renderedMarkers.push({ id, latLng, marker })
 
     const selectVehicle = () => openVehicleOverview(id, { pan: true, focusRow: true })
     row.addEventListener('click', selectVehicle)
@@ -383,7 +446,8 @@ function renderFleet({ fit = false, focus = false } = {}) {
     !renderedIds.has(selectedOverview.vehicle.id)
   ) {
     const p = selectedOverview.position
-    const marker = L.marker([p.latitude, p.longitude], {
+    const latLng = L.latLng(p.latitude, p.longitude)
+    const marker = L.marker(latLng, {
       keyboard: false,
       bubblingMouseEvents: false,
       zIndexOffset: 1000,
@@ -392,18 +456,36 @@ function renderFleet({ fit = false, focus = false } = {}) {
         iconSize: [0, 0],
         html: `<div class="chosen">${BUS_ICON}${esc(p.vehicle_id)}</div>`,
       }),
-    }).addTo(layer)
+    }).addTo(markerLayer)
+    renderedMarkers.push({ id: p.vehicle_id, latLng, marker })
     marker.on('click', () => openVehicleOverview(p.vehicle_id, { pan: true }))
   }
 
   renderIcons()
+  spreadOverlappingPins()
 
   if (focus && selectedVehicleId !== null) {
     rowsEl.querySelector(`[data-id="${selectedVehicleId}"]`)?.focus()
   }
 }
 
-async function loadNearby({ fit = false } = {}) {
+function refreshRelativeAges() {
+  for (const el of rowsEl.querySelectorAll('.age-cell[data-ts]')) {
+    const age = getAgeInfo(el.dataset.ts)
+    el.classList.toggle('old', age.old)
+    el.innerHTML = `${age.old ? CLOCK_ICON : ''}${esc(age.text)}`
+  }
+  const cardAgeEl = cardEl.querySelector('[data-card-ts]')
+  if (cardAgeEl) {
+    const age = getAgeInfo(cardAgeEl.dataset.cardTs)
+    cardAgeEl.textContent = age.text
+  }
+  renderIcons()
+}
+
+setInterval(refreshRelativeAges, 10_000)
+
+async function loadNearby({ fit = false, updateCircle = false } = {}) {
   const seq = ++nearbySeq
   const radiusKm = Number(radiusEl.value) || 1
   const params = new URLSearchParams({
@@ -413,16 +495,12 @@ async function loadNearby({ fit = false } = {}) {
   })
 
   hideBanner(fleetErrorEl)
-  const refreshButtons = [$('#fleet-refresh'), $('#map-refresh')]
-  refreshButtons.forEach(btn => {
-    btn.disabled = true
-  })
+  const refreshBtn = $('#fleet-refresh')
+  refreshBtn.disabled = true
 
   const res = await apiFetch(`/vehicles/nearby?${params.toString()}`)
 
-  refreshButtons.forEach(btn => {
-    btn.disabled = false
-  })
+  refreshBtn.disabled = false
 
   if (seq !== nearbySeq) return
 
@@ -430,12 +508,12 @@ async function loadNearby({ fit = false } = {}) {
     nearbyItems = []
     const codeLabel = res.status ? `HTTP ${res.status}` : 'Сеть'
     showBanner(fleetErrorEl, 'error', `<span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>`)
-    renderFleet({ fit })
+    renderFleet({ fit, updateCircle })
     return
   }
 
   nearbyItems = Array.isArray(res.data) ? res.data : []
-  renderFleet({ fit })
+  renderFleet({ fit, updateCircle })
 }
 
 function renderCardHeader(kickerHtml) {
@@ -469,7 +547,6 @@ async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } 
   const seq = ++overviewSeq
   selectedVehicleId = id
   selectedOverview = null
-  overviewIdEl.value = String(id)
 
   cardEl.hidden = false
   cardEl.innerHTML = `
@@ -513,12 +590,15 @@ async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } 
           <span class="mono">${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}</span>
         </div>
         <div class="pos-meta">
-          Время: ${esc(formatTimestamp(p.generated_at))} (${esc(age.text)}) · Ревизия #${esc(p.revision)}
+          Время: ${esc(formatTimestamp(p.generated_at))} (<span data-card-ts="${esc(p.generated_at)}">${esc(age.text)}</span>) · Ревизия #${esc(p.revision)}
         </div>
       </div>
     `
     if (pan && Math.abs(p.latitude) <= 85) {
-      map.panInside([p.latitude, p.longitude], { padding: [88, 98], animate: false })
+      map.panInside([p.latitude, p.longitude], {
+        padding: [88, 98],
+        animate: !prefersReducedMotion,
+      })
     }
   } else {
     positionHtml = `
@@ -539,8 +619,6 @@ async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } 
     <div class="spec">
       <div>Вместимость<b>${esc(v.capacity)} мест</b></div>
       <div>Допуск до<b>${esc(formatDate(v.admitted_until))}</b></div>
-      <div>Тип транспорта<b>${esc(v.transport_kind)}</b></div>
-      <div>Статус в парке<b>${v.active ? 'Активен' : 'Неактивен'}</b></div>
     </div>
   `
   bindCardClose()
@@ -563,14 +641,13 @@ function moveCenter(latLng) {
   searchCenter = L.latLng(latLng.lat, latLng.lng)
   $('#here').hidden = true
   updateCenterLabel()
-  loadNearby({ fit: true })
+  loadNearby({ fit: true, updateCircle: true })
 }
 
 $('#home').addEventListener('click', () => moveCenter(ORIGIN))
 $('#here').addEventListener('click', () => moveCenter(map.getCenter()))
 $('#fleet-refresh').addEventListener('click', () => loadNearby({ fit: false }))
-$('#map-refresh').addEventListener('click', () => loadNearby({ fit: false }))
-radiusEl.addEventListener('change', () => loadNearby({ fit: true }))
+radiusEl.addEventListener('change', () => loadNearby({ fit: true, updateCircle: true }))
 filterEl.addEventListener('input', () => renderFleet({ fit: false }))
 
 $('#overview-form').addEventListener('submit', e => {
@@ -578,10 +655,10 @@ $('#overview-form').addEventListener('submit', e => {
   openVehicleOverview(overviewIdEl.value.trim(), { pan: true })
 })
 
-map.on('click', e => moveCenter(e.latlng))
 map.on('dragend', () => {
-  $('#here').hidden = false
+  $('#here').hidden = map.getCenter().distanceTo(searchCenter) < 40
 })
+map.on('zoomend', spreadOverlappingPins)
 
 rowsEl.addEventListener('keydown', e => {
   const nextProp = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key]

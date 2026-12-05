@@ -1,0 +1,27 @@
+/vehicles/nearby 200  api;dur=3.38 [{"vehicle_id":1,"latitude":55.03,"longitude":82.921,"generated_at":"2026-12-05T04:35:01.603056Z","revision":2,"distance_km":0.0637},{"vehicle_id":2,"latitude":55.03,"longitude":82.922,"generated_at":"2026-12-05T04:35:01.603056Z","revision":2,"distance_km":0.1276}]
+/vehicles/3/overview 200  api;dur=8.61 {"vehicle":{"id":3,"registration_no":"DEMO-BUS-3","transport_kind":"bus","capacity":40,"active":true,"admitted_until":"2026-12-31"},"position":null}
+/vehicles/1/overview 200  api;dur=6.88 {"vehicle":{"id":1,"registration_no":"DEMO-BUS-1","transport_kind":"bus","capacity":80,"active":true,"admitted_until":"2026-12-31"},"position":{"vehicle_id":1,"latitude":55.03,"longitude":82.921,"generated_at":"2026-12-05T04:35:01.603056Z","revision":2}}
+/vehicles/nearby 200  api;dur=1.02 [{"vehicle_id":1,"latitude":55.03,"longitude":82.921,"generated_at":"2026-12-05T04:35:01.603056Z","revision":2,"distance_km":0.0637},{"vehicle_id":2,"latitude":55.03,"longitude":82.922,"generated_at":"2026-12-05T04:35:01.603056Z","revision":2,"distance_km":0.1276}]
+ACL denied outside
+/vehicles/999/overview 404  api;dur=5.69 {"error":"Транспорт не найден"}
+/inspections 422  api;dur=0.80 {"error":"Проверьте поле body.deviceId"}
+/inspections 201  api;dur=5.08 {"id":"6b1394751988d72d5cbe7013"}
+/reports/inspection-symptoms 200  api;dur=1.08 [{"symptomId":"000000000000000000000002","label":"Нет ответа","count":1}]
+/reports/schedule 200 MISS api;dur=8.93 [{"route_id":1,"number":"ДЕМО-1","planned_trips":4,"done_trips":0,"failed_trips":0,"review_trips":0,"pending_trips":0,"unreleased_trips":4,"planned_points":12,"k":0,"n":0,"percent_on_time":null,"unreliable_points":0}]
+/reports/schedule 200 HIT api;dur=5.04 [{"route_id":1,"number":"ДЕМО-1","planned_trips":4,"done_trips":0,"failed_trips":0,"review_trips":0,"pending_trips":0,"unreleased_trips":4,"planned_points":12,"k":0,"n":0,"percent_on_time":null,"unreliable_points":0}]
+/duties/1/release 200  api;dur=18.86 {"duty_id":1,"status":"on_line"}
+/duties/1/release 409  api;dur=6.90 {"error":"Условия выпуска не выполнены"}
+/reports/schedule 200 MISS api;dur=9.64 [{"route_id":1,"number":"ДЕМО-1","planned_trips":4,"done_trips":0,"failed_trips":0,"review_trips":0,"pending_trips":2,"unreleased_trips":2,"planned_points":12,"k":0,"n":0,"percent_on_time":null,"unreliable_points":0}]
+MISS 30 median,p95 ms 8.99 10.74
+HIT 30 median,p95 ms 5.97 8.17
+/vehicles/nearby 503  api;dur=0.69 {"error":"Хранилище недоступно"}
+/duties/2/release 200  api;dur=24.83 {"duty_id":2,"status":"on_line"}
+/reports/schedule 200 BYPASS api;dur=13.18 [{"route_id":1,"number":"ДЕМО-1","planned_trips":4,"done_trips":0,"failed_trips":0,"review_trips":0,"pending_trips":3,"unreleased_trips":1,"planned_points":12,"k":0,"n":0,"percent_on_time":null,"unreliable_points":0}]
+/vehicles/nearby 200  api;dur=8.49 [{"vehicle_id":1,"latitude":55.03,"longitude":82.921,"generated_at":"2026-12-05T04:35:01.603056Z","revision":2,"distance_km":0.0637},{"vehicle_id":2,"latitude":55.03,"longitude":82.922,"generated_at":"2026-12-05T04:35:01.603056Z","revision":2,"distance_km":0.1276}]
+/reports/schedule 200 MISS api;dur=33.16 [{"route_id":1,"number":"ДЕМО-1","planned_trips":4,"done_trips":0,"failed_trips":0,"review_trips":0,"pending_trips":3,"unreleased_trips":1,"planned_points":12,"k":0,"n":0,"percent_on_time":null,"unreliable_points":0}]
+/reports/inspection-symptoms 503  api;dur=2344.01 {"error":"Хранилище недоступно"}
+/reports/inspection-symptoms 200  api;dur=305.56 [{"symptomId":"000000000000000000000002","label":"Нет ответа","count":1}]
+/reports/schedule 503  api;dur=1.24 {"error":"Хранилище недоступно"}
+/vehicles/nearby 200  api;dur=2.92 [{"vehicle_id":1,"latitude":55.03,"longitude":82.921,"generated_at":"2026-12-05T04:35:01.603056Z","revision":2,"distance_km":0.0637},{"vehicle_id":2,"latitude":55.03,"longitude":82.922,"generated_at":"2026-12-05T04:35:01.603056Z","revision":2,"distance_km":0.1276}]
+/vehicles/1/overview 200  api;dur=23.58 {"vehicle":{"id":1,"registration_no":"DEMO-BUS-1","transport_kind":"bus","capacity":80,"active":true,"admitted_until":"2026-12-31"},"position":{"vehicle_id":1,"latitude":55.03,"longitude":82.921,"generated_at":"2026-12-05T04:35:01.603056Z","revision":2}}
+PASS

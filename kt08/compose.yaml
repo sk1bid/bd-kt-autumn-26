@@ -1,0 +1,32 @@
+name: transport-kt08-api
+services:
+  pg:
+    image: postgres:17-alpine
+    ports: ["127.0.0.1:55488:5432"]
+    environment:
+      POSTGRES_PASSWORD: ${LAB_PASSWORD:?}
+    volumes:
+      - pg:/var/lib/postgresql/data
+      - ../migrations:/m:ro
+      - ../sql/seed.sql:/seed.sql:ro
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: pg_isready -h localhost -U postgres
+      interval: 2s
+      retries: 30
+  mongo:
+    image: mongo:8.0
+    ports: ["127.0.0.1:27088:27017"]
+    volumes:
+      - mongo:/data/db
+      - ../mongo/kt05/model.js:/docker-entrypoint-initdb.d/01.js:ro
+      - ./seed.js:/docker-entrypoint-initdb.d/02.js:ro
+  redis:
+    image: redis:7.4-alpine
+    ports: ["127.0.0.1:6388:6379"]
+    volumes: ["redis:/data"]
+    command: ["redis-server","--appendonly","yes","--appendfsync","always","--user","default","off","resetpass","~tm:*","+select","+zadd","+hset","+zrem","+set","--user","api","on",">${LAB_PASSWORD:?}","~tm:*","+ping","+get","+set","+eval","+geoadd","+geosearch","+hget","+hset","+zscore","+zrem"]
+volumes:
+  pg:
+  mongo:
+  redis:

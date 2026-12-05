@@ -1,0 +1,24 @@
+@host = http://127.0.0.1:8088
+
+GET {{host}}/reports/schedule?start=2026-09-22T00:00:00Z&end=2026-09-23T00:00:00Z
+
+###
+POST {{host}}/duties/1/release
+Content-Type: application/json
+
+{"actor_id":2,"at_time":"2026-09-22T09:00:00+07:00"}
+
+###
+POST {{host}}/inspections
+Content-Type: application/json
+
+{"deviceId":42,"procedureId":"000000000000000000000001","observedAt":"2026-09-22T09:00:00+07:00","findings":[{"step":"ping","outcome":"fault","symptomIds":["000000000000000000000002"]}]}
+
+###
+GET {{host}}/reports/inspection-symptoms?deviceId=42
+
+###
+GET {{host}}/vehicles/nearby?longitude=82.92&latitude=55.03&radius_km=1
+
+###
+GET {{host}}/vehicles/1/overview

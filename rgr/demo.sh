@@ -143,6 +143,28 @@ stop_process() {
   rm -f "$pid_file"
 }
 
+spawn_detached() {
+  local workdir="$1"
+  local log_file="$2"
+  local pid_file="$3"
+  shift 3
+  "$KT08_DIR/.venv/bin/python" - "$workdir" "$log_file" "$pid_file" "$@" <<'PY'
+import subprocess, sys
+workdir, log_file, pid_file, *cmd = sys.argv[1:]
+with open(log_file, "wb") as out:
+    p = subprocess.Popen(
+        cmd,
+        cwd=workdir,
+        stdin=subprocess.DEVNULL,
+        stdout=out,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+with open(pid_file, "w") as f:
+    f.write(f"{p.pid}\n")
+PY
+}
+
 start_vite() {
   local mode="$1"
   local vite_bin="$WEB_DIR/node_modules/.bin/vite"
@@ -150,17 +172,13 @@ start_vite() {
   if [ "$mode" = "preview" ]; then
     args=(preview "${args[@]}")
   fi
-  (
-    cd "$WEB_DIR"
-    if [ -x "$vite_bin" ]; then
-      API_URL="http://${API_HOST}:${API_PORT}" \
-        nohup "$vite_bin" "${args[@]}" >"$VITE_LOG" 2>&1 < /dev/null &
-    else
-      API_URL="http://${API_HOST}:${API_PORT}" \
-        nohup npm run "$mode" -- "${args[@]}" >"$VITE_LOG" 2>&1 < /dev/null &
-    fi
-    echo $! > "$VITE_PID_FILE"
-  )
+  if [ -x "$vite_bin" ]; then
+    CI=1 API_URL="http://${API_HOST}:${API_PORT}" \
+      spawn_detached "$WEB_DIR" "$VITE_LOG" "$VITE_PID_FILE" "$vite_bin" "${args[@]}"
+  else
+    CI=1 API_URL="http://${API_HOST}:${API_PORT}" \
+      spawn_detached "$WEB_DIR" "$VITE_LOG" "$VITE_PID_FILE" npm run "$mode" -- "${args[@]}"
+  fi
 }
 
 refresh_positions() {
@@ -197,12 +215,8 @@ cmd_up() {
       exit 1
     fi
     echo "[rgr] Запускаю uvicorn на http://${API_HOST}:${API_PORT}..."
-    (
-      cd "$KT08_DIR"
-      nohup .venv/bin/uvicorn api:app --host "$API_HOST" --port "$API_PORT" \
-        >"$UVICORN_LOG" 2>&1 < /dev/null &
-      echo $! > "$UVICORN_PID_FILE"
-    )
+    spawn_detached "$KT08_DIR" "$UVICORN_LOG" "$UVICORN_PID_FILE" \
+      "$KT08_DIR/.venv/bin/uvicorn" api:app --host "$API_HOST" --port "$API_PORT"
   fi
   wait_http "API" "http://${API_HOST}:${API_PORT}/openapi.json" 30 "$UVICORN_LOG"
 

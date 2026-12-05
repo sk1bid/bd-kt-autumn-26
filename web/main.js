@@ -1,30 +1,56 @@
-import L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
+import * as maplibregl from 'maplibre-gl'
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
+import 'maplibre-gl/dist/maplibre-gl.css'
 import '@fontsource-variable/golos-text'
+
+maplibregl.setWorkerUrl(maplibreWorkerUrl)
 import {
   createIcons,
   BusFront,
-  Clock,
-  Search,
-  LocateFixed,
-  X,
-  RefreshCw,
-  Send,
+  ChevronDown,
   ClipboardCheck,
+  Clock,
+  Compass,
+  Crosshair,
+  Layers,
+  LocateFixed,
   MapPin,
+  Minus,
+  Plus,
+  Radar,
+  RefreshCw,
+  Search,
+  Send,
+  WifiOff,
+  X,
 } from 'lucide'
+import {
+  FALLBACK_MAP_STYLE,
+  createCircleGeoJSON,
+  getCircleBounds,
+  haversineMeters,
+  loadRussianVectorStyle,
+} from './map-style.js'
 import './style.css'
 
 const ICON_SET = {
   BusFront,
-  Clock,
-  Search,
-  LocateFixed,
-  X,
-  RefreshCw,
-  Send,
+  ChevronDown,
   ClipboardCheck,
+  Clock,
+  Compass,
+  Crosshair,
+  Layers,
+  LocateFixed,
   MapPin,
+  Minus,
+  Plus,
+  Radar,
+  RefreshCw,
+  Search,
+  Send,
+  WifiOff,
+  X,
 }
 
 const renderIcons = () => createIcons({ icons: ICON_SET })
@@ -38,7 +64,14 @@ const esc = value =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
 
-const ORIGIN = L.latLng(55.0302, 82.9204)
+const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+const prefersReducedMotion = () => reducedMotionQuery.matches
+const motionDuration = ms => (prefersReducedMotion() ? 0 : ms)
+
+const ORIGIN = { lat: 55.0302, lng: 82.9204 }
+const DEFAULT_3D_PITCH = 48
+const DEFAULT_3D_BEARING = -14
+const INITIAL_ZOOM = 15.15
 
 const KIND_LABELS = {
   bus: 'Автобус',
@@ -108,7 +141,9 @@ function getAgeInfo(generatedAt) {
   return { seconds, text: `${hours} ч назад`, old }
 }
 
-/* API status & transport layer */
+/* =========================
+   API status & transport
+   ========================= */
 const apiStatusEl = $('#api-status')
 const apiStatusTextEl = $('#api-status-text')
 const apiUpdatedEl = $('#api-updated')
@@ -182,7 +217,9 @@ function hideBanner(el) {
   el.innerHTML = ''
 }
 
-/* Tabs */
+/* =========================
+   Tabs (Keyboard + ARIA)
+   ========================= */
 const tabButtons = Array.from(document.querySelectorAll('[role="tab"]'))
 const tabPanels = Array.from(document.querySelectorAll('[role="tabpanel"]'))
 let activeTabId = 'tab-fleet'
@@ -202,7 +239,10 @@ function activateTab(tabId, { focus = false } = {}) {
   }
 
   if (tabId === 'tab-fleet') {
-    requestAnimationFrame(() => map.invalidateSize())
+    requestAnimationFrame(() => {
+      map.resize()
+      spreadOverlappingPins()
+    })
   } else if (tabId === 'tab-schedule' && !scheduleLoaded) {
     scheduleLoaded = true
     loadSchedule()
@@ -233,62 +273,247 @@ for (const btn of tabButtons) {
 }
 
 /* =========================
-   Tab 1: Fleet & Leaflet Map
+   Tab 1: MapLibre GL Vector 2D/3D Map & Fleet
    ========================= */
-const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-const map = L.map('map', {
-  zoomControl: false,
-  zoomSnap: 1,
-  zoomDelta: 1,
-  zoomAnimation: !prefersReducedMotion,
-  fadeAnimation: !prefersReducedMotion,
-  markerZoomAnimation: !prefersReducedMotion,
-  wheelDebounceTime: 80,
-  wheelPxPerZoomLevel: 120,
-}).setView(ORIGIN, 15)
-
-L.control
-  .zoom({ position: 'topright', zoomInTitle: 'Приблизить', zoomOutTitle: 'Отдалить' })
-  .addTo(map)
-
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19,
-  keepBuffer: 4,
-  updateWhenZooming: false,
-  updateWhenIdle: true,
-  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-})
-  .on('loading', () => {
-    $('#tile-error').hidden = true
-  })
-  .on('tileerror', () => {
-    $('#tile-error').hidden = false
-  })
-  .addTo(map)
-
-L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map)
-
-const circleLayer = L.layerGroup().addTo(map)
-const markerLayer = L.layerGroup().addTo(map)
 const rowsEl = $('#rows')
 const cardEl = $('#vehicle-card')
 const filterEl = $('#fleet-filter')
 const radiusEl = $('#radius')
 const fleetErrorEl = $('#fleet-error')
 const overviewIdEl = $('#overview-id')
+const tileErrorEl = $('#tile-error')
+const toggle3dEl = $('#toggle-3d')
+const toggle3dLabelEl = $('#toggle-3d-label')
+const compassBtnEl = $('#compass-reset')
 
-let searchCenter = ORIGIN
+let is3DMode = true
+let searchCenter = { ...ORIGIN }
 let nearbyItems = []
 let renderedMarkers = []
 let selectedVehicleId = null
 let selectedOverview = null
 let nearbySeq = 0
 let overviewSeq = 0
+let vectorTileErrors = 0
+
+const map = new maplibregl.Map({
+  container: 'map',
+  style: FALLBACK_MAP_STYLE,
+  center: [ORIGIN.lng, ORIGIN.lat],
+  zoom: INITIAL_ZOOM,
+  pitch: DEFAULT_3D_PITCH,
+  bearing: DEFAULT_3D_BEARING,
+  minZoom: 9,
+  maxZoom: 19,
+  maxPitch: 62,
+  attributionControl: false,
+  canvasContextAttributes: { antialias: true },
+})
+
+map.addControl(new maplibregl.ScaleControl({ maxWidth: 108, unit: 'metric' }), 'bottom-right')
+map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
 
 const BUS_ICON = '<i data-lucide="bus-front" aria-hidden="true"></i>'
 const CLOCK_ICON = '<i data-lucide="clock" aria-hidden="true"></i>'
 const PIN_ICON = '<i data-lucide="map-pin" aria-hidden="true"></i>'
+const CROSSHAIR_ICON = '<i data-lucide="crosshair" aria-hidden="true"></i>'
+
+function sync3DLayerVisibility() {
+  if (!map.getLayer('building-3d')) return
+  map.setLayoutProperty('building-3d', 'visibility', is3DMode ? 'visible' : 'none')
+}
+
+function sync3DButtonUI() {
+  toggle3dEl.setAttribute('aria-pressed', String(is3DMode))
+  toggle3dLabelEl.textContent = is3DMode ? '3D' : '2D'
+  toggle3dEl.title = is3DMode ? 'Переключить в плоский 2D-вид' : 'Включить 3D-здания и перспективу'
+}
+
+function syncCompassUI() {
+  const bearing = map.getBearing()
+  const rotated = Math.abs(bearing) > 1.5
+  compassBtnEl.dataset.rotated = String(rotated)
+  const iconSvg = compassBtnEl.querySelector('svg')
+  if (iconSvg) {
+    iconSvg.style.transform = `rotate(${(-bearing).toFixed(1)}deg)`
+  }
+}
+
+function getSearchCenterGeoJSON() {
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'Point',
+          coordinates: [searchCenter.lng, searchCenter.lat],
+        },
+      },
+    ],
+  }
+}
+
+function ensureSearchAreaLayers() {
+  const radiusKm = Number(radiusEl.value) || 1
+  const circleData = createCircleGeoJSON(searchCenter, radiusKm)
+  const centerData = getSearchCenterGeoJSON()
+
+  if (!map.getSource('search-area')) {
+    map.addSource('search-area', {
+      type: 'geojson',
+      data: circleData,
+    })
+  } else {
+    map.getSource('search-area').setData(circleData)
+  }
+
+  if (!map.getSource('search-center')) {
+    map.addSource('search-center', {
+      type: 'geojson',
+      data: centerData,
+    })
+  } else {
+    map.getSource('search-center').setData(centerData)
+  }
+
+  // Place search fill below 3D buildings so buildings rise cleanly out of the search zone
+  const fillBeforeId = map.getLayer('building-3d')
+    ? 'building-3d'
+    : map.getStyle()?.layers?.find(l => l.type === 'symbol')?.id
+
+  if (!map.getLayer('search-area-fill')) {
+    map.addLayer(
+      {
+        id: 'search-area-fill',
+        type: 'fill',
+        source: 'search-area',
+        paint: {
+          'fill-color': '#0a58ca',
+          'fill-opacity': 0.065,
+        },
+      },
+      fillBeforeId
+    )
+  }
+
+  // Place perimeter outline below map labels (Apple HIG: Above roads, below labels)
+  const labelBeforeId = map.getStyle()?.layers?.find(l => l.type === 'symbol')?.id
+
+  if (!map.getLayer('search-area-line')) {
+    map.addLayer(
+      {
+        id: 'search-area-line',
+        type: 'line',
+        source: 'search-area',
+        paint: {
+          'line-color': '#0a58ca',
+          'line-width': 1.8,
+          'line-opacity': 0.72,
+          'line-dasharray': [4, 3.5],
+        },
+      },
+      labelBeforeId
+    )
+  }
+
+  if (!map.getLayer('search-center-halo')) {
+    map.addLayer({
+      id: 'search-center-halo',
+      type: 'circle',
+      source: 'search-center',
+      paint: {
+        'circle-radius': 13,
+        'circle-color': '#0a58ca',
+        'circle-opacity': 0.16,
+      },
+    })
+  }
+
+  if (!map.getLayer('search-center-dot')) {
+    map.addLayer({
+      id: 'search-center-dot',
+      type: 'circle',
+      source: 'search-center',
+      paint: {
+        'circle-radius': 5.5,
+        'circle-color': '#0a58ca',
+        'circle-stroke-width': 2.5,
+        'circle-stroke-color': '#ffffff',
+      },
+    })
+  }
+
+  sync3DLayerVisibility()
+}
+
+function updateSearchCircle({ fit = false } = {}) {
+  const radiusKm = Number(radiusEl.value) || 1
+
+  if (map.isStyleLoaded()) {
+    ensureSearchAreaLayers()
+  }
+
+  if (fit) {
+    const bounds = getCircleBounds(searchCenter, radiusKm)
+    map.fitBounds(bounds, {
+      padding: { top: 76, bottom: 68, left: 52, right: 72 },
+      maxZoom: radiusKm <= 0.5 ? 16.0 : 15.35,
+      pitch: is3DMode ? DEFAULT_3D_PITCH : 0,
+      bearing: is3DMode ? map.getBearing() : 0,
+      duration: motionDuration(460),
+    })
+  }
+}
+
+function collapseAttributionOnMobile() {
+  if (window.innerWidth > 820) return
+  const attrib = document.querySelector('.maplibregl-ctrl-attrib')
+  if (!attrib) return
+  attrib.classList.remove('maplibregl-compact-show')
+  attrib.removeAttribute('open')
+}
+
+map.on('styleimagemissing', e => {
+  if (!e?.id || map.hasImage(e.id)) return
+  map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) })
+})
+
+map.on('style.load', () => {
+  ensureSearchAreaLayers()
+  spreadOverlappingPins()
+  collapseAttributionOnMobile()
+})
+
+window.addEventListener('resize', collapseAttributionOnMobile)
+
+map.on('sourcedata', e => {
+  if (e.sourceId === 'openmaptiles' && e.isSourceLoaded) {
+    vectorTileErrors = 0
+    tileErrorEl.hidden = true
+  }
+})
+
+map.on('error', e => {
+  if (e?.sourceId === 'openmaptiles') {
+    vectorTileErrors += 1
+    if (vectorTileErrors >= 2) {
+      tileErrorEl.hidden = false
+    }
+  }
+})
+
+// Load Russian-localized 2GIS/Apple-grade vector style asynchronously
+loadRussianVectorStyle().then(({ style, offline }) => {
+  if (offline) {
+    tileErrorEl.hidden = false
+    ensureSearchAreaLayers()
+    return
+  }
+  tileErrorEl.hidden = true
+  map.setStyle(style)
+})
 
 function updateCenterLabel() {
   $('#center-coords').textContent = `${searchCenter.lat.toFixed(4)}, ${searchCenter.lng.toFixed(4)}`
@@ -298,58 +523,34 @@ function updateCenterLabel() {
   $('#home span').textContent = isOrigin ? 'Площадь Ленина' : 'Вернуть центр'
 }
 
-function updateSearchCircle({ fit = false } = {}) {
-  const radiusKm = Number(radiusEl.value) || 1
-  const radiusMeters = radiusKm * 1000
-
-  circleLayer.clearLayers()
-
-  const area = L.circle(searchCenter, {
-    radius: radiusMeters,
-    color: '#336bd0',
-    weight: 1.5,
-    dashArray: '6 6',
-    fillOpacity: 0.05,
-    interactive: false,
-  }).addTo(circleLayer)
-
-  L.circleMarker(searchCenter, {
-    radius: 7,
-    weight: 3,
-    color: 'white',
-    fillOpacity: 1,
-    fillColor: '#165bcc',
-    interactive: false,
-  }).addTo(circleLayer)
-
-  if (fit) {
-    map.fitBounds(area.getBounds(), {
-      padding: [54, 66],
-      animate: !prefersReducedMotion,
-    })
-  }
+let spreadRafId = 0
+function scheduleSpreadPins() {
+  if (spreadRafId) return
+  spreadRafId = requestAnimationFrame(() => {
+    spreadRafId = 0
+    spreadOverlappingPins()
+  })
 }
 
 function spreadOverlappingPins() {
   if (!renderedMarkers.length) return
   const points = renderedMarkers.map(entry => ({
     ...entry,
-    pt: map.latLngToContainerPoint(entry.latLng),
+    pt: map.project([entry.lng, entry.lat]),
     ox: 0,
     oy: 0,
   }))
 
-  // Sort left-to-right, then by id for deterministic spread
   points.sort((a, b) => a.pt.x - b.pt.x || a.id - b.id)
 
-  const MIN_DX = 68
-  const MIN_DY = 34
+  const MIN_DX = 76
+  const MIN_DY = 38
   for (let i = 0; i < points.length; i++) {
     for (let j = i + 1; j < points.length; j++) {
       const a = points[i]
       const b = points[j]
-      const dx = (b.pt.x + b.ox) - (a.pt.x + a.ox)
-      const dy = Math.abs((b.pt.y + b.oy) - (a.pt.y + a.oy))
+      const dx = b.pt.x + b.ox - (a.pt.x + a.ox)
+      const dy = Math.abs(b.pt.y + b.oy - (a.pt.y + a.oy))
       if (Math.abs(dx) < MIN_DX && dy < MIN_DY) {
         const push = Math.ceil((MIN_DX - Math.abs(dx)) / 2)
         a.ox -= push
@@ -359,22 +560,60 @@ function spreadOverlappingPins() {
   }
 
   for (const p of points) {
-    const el = p.marker.getElement()
-    if (!el) continue
-    el.style.setProperty('--ox', `${p.ox}px`)
-    el.style.setProperty('--oy', `${p.oy}px`)
+    if (!p.capsuleEl) continue
+    p.capsuleEl.style.transform = `translate(calc(-50% + ${p.ox}px), calc(-100% - 11px + ${p.oy}px))`
   }
+}
+
+function clearMarkers() {
+  for (const entry of renderedMarkers) {
+    entry.marker.remove()
+  }
+  renderedMarkers = []
+}
+
+function createVehicleMarker({ id, lat, lng, active, age }) {
+  const root = document.createElement('div')
+  root.className = `vehicle-marker${active ? ' is-selected' : ''}`
+  root.dataset.vehicleId = String(id)
+
+  const anchor = document.createElement('span')
+  anchor.className = 'pin-anchor'
+  anchor.setAttribute('aria-hidden', 'true')
+
+  const capsule = document.createElement('button')
+  capsule.type = 'button'
+  capsule.className = 'pin-capsule'
+  capsule.setAttribute('aria-label', `Транспорт ID ${id}`)
+  capsule.innerHTML = `${BUS_ICON}<span>${esc(id)}</span>${
+    age && age.old ? `<span class="pin-age">${CLOCK_ICON}${esc(age.text)}</span>` : ''
+  }`
+
+  root.append(anchor, capsule)
+
+  const marker = new maplibregl.Marker({
+    element: root,
+    anchor: 'center',
+  })
+    .setLngLat([lng, lat])
+    .addTo(map)
+
+  capsule.addEventListener('click', e => {
+    e.stopPropagation()
+    openVehicleOverview(id, { pan: true, focusRow: true })
+  })
+
+  return { id, lat, lng, marker, rootEl: root, capsuleEl: capsule }
 }
 
 function renderFleet({ fit = false, focus = false, updateCircle = false } = {}) {
   const filterQuery = filterEl.value.trim()
 
-  if (updateCircle || fit || circleLayer.getLayers().length === 0) {
+  if (updateCircle || fit) {
     updateSearchCircle({ fit })
   }
 
-  markerLayer.clearLayers()
-  renderedMarkers = []
+  clearMarkers()
 
   const filtered = nearbyItems
     .filter(item => !filterQuery || String(item.vehicle_id).includes(filterQuery))
@@ -405,33 +644,25 @@ function renderFleet({ fit = false, focus = false, updateCircle = false } = {}) 
     row.dataset.id = String(id)
     row.setAttribute('aria-pressed', String(active))
     row.innerHTML = `
-      <b>${BUS_ICON}${esc(id)}</b>
-      <span>${esc(formatDistance(item.distance_km))}</span>
+      <b><span class="row-icon" aria-hidden="true">${BUS_ICON}</span><span>${esc(id)}</span></b>
+      <span class="row-dist">${esc(formatDistance(item.distance_km))}</span>
       <span class="age-cell ${age.old ? 'old' : ''}" data-ts="${esc(item.generated_at)}">${age.old ? CLOCK_ICON : ''}${esc(age.text)}</span>
     `
     rowsEl.append(row)
 
-    const latLng = L.latLng(item.latitude, item.longitude)
-    const marker = L.marker(latLng, {
-      keyboard: false,
-      bubblingMouseEvents: false,
-      zIndexOffset: active ? 1000 : 0,
-      icon: L.divIcon({
-        className: 'pin',
-        iconSize: [0, 0],
-        html: `<div class="${active ? 'chosen' : ''}">${BUS_ICON}${esc(id)}${
-          age.old ? `<span>${CLOCK_ICON}${esc(age.text)}</span>` : ''
-        }</div>`,
-      }),
-    }).addTo(markerLayer)
-
-    renderedMarkers.push({ id, latLng, marker })
+    const markerEntry = createVehicleMarker({
+      id,
+      lat: item.latitude,
+      lng: item.longitude,
+      active,
+      age,
+    })
+    renderedMarkers.push(markerEntry)
 
     const selectVehicle = () => openVehicleOverview(id, { pan: true, focusRow: true })
     row.addEventListener('click', selectVehicle)
-    marker.on('click', selectVehicle)
 
-    const setHover = on => marker.getElement()?.classList.toggle('hover', on)
+    const setHover = on => markerEntry.rootEl.classList.toggle('is-hovered', on)
     row.addEventListener('mouseenter', () => setHover(true))
     row.addEventListener('focus', () => setHover(true))
     row.addEventListener('mouseleave', () => setHover(false))
@@ -446,19 +677,14 @@ function renderFleet({ fit = false, focus = false, updateCircle = false } = {}) 
     !renderedIds.has(selectedOverview.vehicle.id)
   ) {
     const p = selectedOverview.position
-    const latLng = L.latLng(p.latitude, p.longitude)
-    const marker = L.marker(latLng, {
-      keyboard: false,
-      bubblingMouseEvents: false,
-      zIndexOffset: 1000,
-      icon: L.divIcon({
-        className: 'pin',
-        iconSize: [0, 0],
-        html: `<div class="chosen">${BUS_ICON}${esc(p.vehicle_id)}</div>`,
-      }),
-    }).addTo(markerLayer)
-    renderedMarkers.push({ id: p.vehicle_id, latLng, marker })
-    marker.on('click', () => openVehicleOverview(p.vehicle_id, { pan: true }))
+    const markerEntry = createVehicleMarker({
+      id: p.vehicle_id,
+      lat: p.latitude,
+      lng: p.longitude,
+      active: true,
+      age: getAgeInfo(p.generated_at),
+    })
+    renderedMarkers.push(markerEntry)
   }
 
   renderIcons()
@@ -516,10 +742,10 @@ async function loadNearby({ fit = false, updateCircle = false } = {}) {
   renderFleet({ fit, updateCircle })
 }
 
-function renderCardHeader(kickerHtml) {
+function renderCardHeader(metaHtml) {
   return `
     <div class="card-top">
-      <div class="card-kicker">${kickerHtml}</div>
+      <div class="card-meta-row">${metaHtml}</div>
       <button id="card-close" type="button" class="card-close" aria-label="Закрыть карточку">
         <i data-lucide="x" aria-hidden="true"></i>
       </button>
@@ -527,8 +753,16 @@ function renderCardHeader(kickerHtml) {
   `
 }
 
-function bindCardClose() {
+function bindCardActions(position = null) {
   $('#card-close')?.addEventListener('click', closeVehicleCard)
+  $('#card-pan')?.addEventListener('click', () => {
+    if (!position) return
+    map.easeTo({
+      center: [position.longitude, position.latitude],
+      zoom: Math.max(map.getZoom(), 16.2),
+      duration: motionDuration(420),
+    })
+  })
 }
 
 async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } = {}) {
@@ -539,7 +773,7 @@ async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } 
       ${renderCardHeader('<span>Карточка транспорта</span>')}
       <div id="card-error" class="banner error" role="alert">Введите положительный числовой ID машины.</div>
     `
-    bindCardClose()
+    bindCardActions()
     renderIcons()
     return
   }
@@ -552,7 +786,7 @@ async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } 
   cardEl.innerHTML = `
     ${renderCardHeader(`<span>Загрузка карточки · ID ${esc(id)}…</span>`)}
   `
-  bindCardClose()
+  bindCardActions()
   renderFleet({ fit: false, focus: focusRow })
 
   const res = await apiFetch(`/vehicles/${encodeURIComponent(id)}/overview`)
@@ -566,7 +800,7 @@ async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } 
         <span><b>${esc(codeLabel)}</b> · ${esc(res.error)}</span>
       </div>
     `
-    bindCardClose()
+    bindCardActions()
     renderIcons()
     return
   }
@@ -585,19 +819,26 @@ async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } 
     const age = getAgeInfo(p.generated_at)
     positionHtml = `
       <div class="pos-block">
-        <div class="pos-line">
-          ${PIN_ICON}
-          <span class="mono">${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}</span>
+        <div class="pos-head">
+          <div class="pos-line">
+            ${PIN_ICON}
+            <span class="mono">${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}</span>
+          </div>
+          <button id="card-pan" type="button" class="pos-focus-btn" title="Приблизить к машине на карте">
+            ${CROSSHAIR_ICON}
+            <span>На карте</span>
+          </button>
         </div>
         <div class="pos-meta">
-          Время: ${esc(formatTimestamp(p.generated_at))} (<span data-card-ts="${esc(p.generated_at)}">${esc(age.text)}</span>) · Ревизия #${esc(p.revision)}
+          ${esc(formatTimestamp(p.generated_at))} (<span data-card-ts="${esc(p.generated_at)}">${esc(age.text)}</span>) · ревизия #${esc(p.revision)}
         </div>
       </div>
     `
     if (pan && Math.abs(p.latitude) <= 85) {
-      map.panInside([p.latitude, p.longitude], {
-        padding: [88, 98],
-        animate: !prefersReducedMotion,
+      map.easeTo({
+        center: [p.longitude, p.latitude],
+        zoom: Math.max(map.getZoom(), 15.6),
+        duration: motionDuration(420),
       })
     }
   } else {
@@ -617,11 +858,11 @@ async function openVehicleOverview(vehicleId, { pan = false, focusRow = false } 
     <h2>${esc(v.registration_no)}</h2>
     ${positionHtml}
     <div class="spec">
-      <div>Вместимость<b>${esc(v.capacity)} мест</b></div>
-      <div>Допуск до<b>${esc(formatDate(v.admitted_until))}</b></div>
+      <div class="spec-item">Вместимость<b>${esc(v.capacity)} мест</b></div>
+      <div class="spec-item">Допуск до<b>${esc(formatDate(v.admitted_until))}</b></div>
     </div>
   `
-  bindCardClose()
+  bindCardActions(p)
   renderFleet({ fit: false, focus: focusRow })
 }
 
@@ -637,28 +878,60 @@ function closeVehicleCard() {
   }
 }
 
-function moveCenter(latLng) {
-  searchCenter = L.latLng(latLng.lat, latLng.lng)
+function moveCenter(coords) {
+  searchCenter = { lat: coords.lat, lng: coords.lng }
   $('#here').hidden = true
   updateCenterLabel()
   loadNearby({ fit: true, updateCircle: true })
 }
 
 $('#home').addEventListener('click', () => moveCenter(ORIGIN))
-$('#here').addEventListener('click', () => moveCenter(map.getCenter()))
+$('#here').addEventListener('click', () => {
+  const c = map.getCenter()
+  moveCenter({ lat: c.lat, lng: c.lng })
+})
 $('#fleet-refresh').addEventListener('click', () => loadNearby({ fit: false }))
 radiusEl.addEventListener('change', () => loadNearby({ fit: true, updateCircle: true }))
 filterEl.addEventListener('input', () => renderFleet({ fit: false }))
+
+toggle3dEl.addEventListener('click', () => {
+  is3DMode = !is3DMode
+  sync3DButtonUI()
+  sync3DLayerVisibility()
+  map.easeTo({
+    pitch: is3DMode ? DEFAULT_3D_PITCH : 0,
+    bearing: is3DMode ? DEFAULT_3D_BEARING : 0,
+    duration: motionDuration(420),
+  })
+})
+
+$('#zoom-in').addEventListener('click', () => {
+  map.zoomIn({ duration: motionDuration(220) })
+})
+
+$('#zoom-out').addEventListener('click', () => {
+  map.zoomOut({ duration: motionDuration(220) })
+})
+
+compassBtnEl.addEventListener('click', () => {
+  map.easeTo({
+    bearing: 0,
+    duration: motionDuration(340),
+  })
+})
 
 $('#overview-form').addEventListener('submit', e => {
   e.preventDefault()
   openVehicleOverview(overviewIdEl.value.trim(), { pan: true })
 })
 
+map.on('move', scheduleSpreadPins)
+map.on('rotate', syncCompassUI)
 map.on('dragend', () => {
-  $('#here').hidden = map.getCenter().distanceTo(searchCenter) < 40
+  const c = map.getCenter()
+  const distM = haversineMeters({ lat: c.lat, lng: c.lng }, searchCenter)
+  $('#here').hidden = distM < 40
 })
-map.on('zoomend', spreadOverlappingPins)
 
 rowsEl.addEventListener('keydown', e => {
   const nextProp = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key]
@@ -878,7 +1151,7 @@ async function loadSymptoms() {
       row => `
       <tr>
         <td><b>${esc(row.label)}</b></td>
-        <td class="num">${esc(row.count)}</td>
+        <td class="num"><span class="count-badge">${esc(row.count)}</span></td>
         <td class="mono">${esc(row.symptomId)}</td>
       </tr>
     `
@@ -962,5 +1235,7 @@ inspFormEl.addEventListener('submit', async e => {
 
 /* Initial boot */
 renderIcons()
+sync3DButtonUI()
+syncCompassUI()
 updateCenterLabel()
-loadNearby({ fit: true })
+loadNearby({ fit: false, updateCircle: true })

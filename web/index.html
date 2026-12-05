@@ -2,14 +2,17 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Диспетчерская · Новосибирск</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a58ca'/%3E%3Cpath d='M9 11a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v9a2 2 0 0 1-2 2h-1v2h-2v-2h-4v2h-2v-2h-1a2 2 0 0 1-2-2v-9zm2.5 1v4h9v-4h-9zm1.5 6.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm6 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2z' fill='%23fff'/%3E%3C/svg%3E">
 </head>
 <body>
   <header>
     <div class="brand">
-      <i data-lucide="bus-front" aria-hidden="true"></i>
-      <b>Диспетчерская</b>
+      <span class="brand-mark" aria-hidden="true">
+        <i data-lucide="bus-front" aria-hidden="true"></i>
+      </span>
+      <span class="brand-title">Диспетчерская</span>
       <span class="city">Новосибирск</span>
     </div>
 
@@ -33,7 +36,7 @@
       <aside class="fleet-sidebar">
         <section class="fleet-controls">
           <div class="section-head">
-            <h1>Транспорт рядом <small id="count">0</small></h1>
+            <h1>Транспорт рядом <span id="count" class="count-pill">0</span></h1>
             <button id="fleet-refresh" type="button" class="btn-ghost" title="Обновить список транспорта">
               <i data-lucide="refresh-cw" aria-hidden="true"></i>
               <span>Обновить</span>
@@ -54,7 +57,7 @@
           <div id="fleet-error" class="banner error" role="alert" hidden></div>
         </section>
 
-        <div class="cols captions">
+        <div class="cols captions" aria-hidden="true">
           <span>ID машины</span>
           <span>Расстояние</span>
           <span>Координата</span>
@@ -66,25 +69,63 @@
       </aside>
 
       <div class="canvas">
-        <div id="map" aria-label="Карта Новосибирска"></div>
-        <div class="tools">
+        <div id="map" aria-label="Интерактивная карта Новосибирска"></div>
+
+        <div class="tools map-glass" role="group" aria-label="Центр и радиус поиска">
           <button id="home" type="button" title="Вернуться к площади Ленина">
             <i data-lucide="locate-fixed" aria-hidden="true"></i>
             <span>Площадь Ленина</span>
           </button>
-          <select id="radius" aria-label="Радиус поиска">
-            <option value="0.5">500 м</option>
-            <option value="1" selected>1 км</option>
-            <option value="2">2 км</option>
-            <option value="5">5 км</option>
-          </select>
+          <span class="tools-sep" aria-hidden="true"></span>
+          <label class="radius-wrap">
+            <span class="sr-only">Радиус поиска</span>
+            <select id="radius" aria-label="Радиус поиска">
+              <option value="0.5">500 м</option>
+              <option value="1" selected>1 км</option>
+              <option value="2">2 км</option>
+              <option value="5">5 км</option>
+            </select>
+            <i data-lucide="chevron-down" class="select-chevron" aria-hidden="true"></i>
+          </label>
         </div>
-        <button id="here" type="button" hidden>Искать здесь</button>
-        <div class="key">
+
+        <button id="here" type="button" class="here-btn map-glass" hidden>
+          <i data-lucide="radar" aria-hidden="true"></i>
+          <span>Искать здесь</span>
+        </button>
+
+        <div class="map-controls" role="group" aria-label="Управление картой">
+          <button id="toggle-3d" type="button" class="map-ctrl-btn map-glass mode-btn" aria-pressed="true" title="Переключить 2D / 3D здания">
+            <i data-lucide="layers" aria-hidden="true"></i>
+            <span id="toggle-3d-label">3D</span>
+          </button>
+
+          <div class="map-zoom-stack map-glass" role="group" aria-label="Масштаб карты">
+            <button id="zoom-in" type="button" class="map-ctrl-btn" aria-label="Приблизить" title="Приблизить">
+              <i data-lucide="plus" aria-hidden="true"></i>
+            </button>
+            <span class="stack-sep" aria-hidden="true"></span>
+            <button id="zoom-out" type="button" class="map-ctrl-btn" aria-label="Отдалить" title="Отдалить">
+              <i data-lucide="minus" aria-hidden="true"></i>
+            </button>
+          </div>
+
+          <button id="compass-reset" type="button" class="map-ctrl-btn map-glass compass-btn" aria-label="Ориентация на север" title="Сбросить поворот на север">
+            <i data-lucide="compass" id="compass-icon" aria-hidden="true"></i>
+          </button>
+        </div>
+
+        <output id="tile-error" class="tile-status map-glass" role="status" hidden>
+          <i data-lucide="wifi-off" aria-hidden="true"></i>
+          <span>Векторная подложка недоступна · маркеры и API работают</span>
+        </output>
+
+        <div class="key map-glass">
           <i data-lucide="clock" aria-hidden="true"></i>
-          <span id="center-coords">55.0302, 82.9204</span> · свежие (&lt; 5 мин)
+          <span id="center-coords" class="mono">55.0302, 82.9204</span>
+          <span class="key-sep" aria-hidden="true">·</span>
+          <span>свежие &lt; 5 мин</span>
         </div>
-        <output id="tile-error" hidden>Подложка карты недоступна</output>
       </div>
     </section>
 
@@ -94,7 +135,7 @@
           <div class="panel-head">
             <div>
               <h1>Отчёт по расписанию</h1>
-              <p class="subtitle">Сводка по маршрутам за период <code>[start, end)</code> · <code>GET /reports/schedule</code></p>
+              <p class="subtitle">Сводка выполнения рейсов по маршрутам за период <code>[start, end)</code></p>
             </div>
             <div id="schedule-meta" class="meta-pills" aria-live="polite">
               <span id="schedule-cache" class="cache-badge" data-cache="">X-Cache: —</span>
@@ -151,7 +192,7 @@
           <div class="panel-head">
             <div>
               <h2>Выпуск наряда на линию</h2>
-              <p class="subtitle"><code>POST /duties/{id}/release</code></p>
+              <p class="subtitle">Перевод наряда в статус <code>on_line</code> и инвалидация кэша расписания</p>
             </div>
           </div>
 
@@ -185,7 +226,7 @@
           <div class="panel-head">
             <div>
               <h1>Запись осмотра</h1>
-              <p class="subtitle"><code>POST /inspections</code> · сохранение акта осмотра в MongoDB</p>
+              <p class="subtitle">Регистрация акта осмотра прибора в журнале MongoDB</p>
             </div>
           </div>
 
@@ -238,7 +279,7 @@
           <div class="panel-head">
             <div>
               <h2>Симптомы осмотров</h2>
-              <p class="subtitle"><code>GET /reports/inspection-symptoms</code></p>
+              <p class="subtitle">Агрегация неисправностей по справочнику симптомов</p>
             </div>
             <div id="symptoms-meta" class="meta-pills" aria-live="polite">
               <span id="symptoms-count" class="meta-pill">Записей: —</span>

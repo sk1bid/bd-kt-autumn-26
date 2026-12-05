@@ -1,0 +1,15 @@
+name: transport-kt0708-shards
+services:
+  cfg:
+    image: mongo:8.0
+    command: mongod --configsvr --replSet cfg --port 27017 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+  east:
+    image: mongo:8.0
+    command: mongod --shardsvr --replSet east --port 27017 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+  west:
+    image: mongo:8.0
+    command: mongod --shardsvr --replSet west --port 27017 --bind_ip_all --wiredTigerCacheSizeGB 0.25
+  router:
+    image: mongo:8.0
+    command: mongos --configdb cfg/cfg:27017 --bind_ip_all
+    volumes: ["../mongo/kt05:/model:ro", "./:/lab:ro"]

@@ -29,6 +29,30 @@
         <span id="conn-alert-text">Нет связи с сервером</span>
       </button>
 
+      <div class="log-anchor">
+        <button id="shift-log-toggle" type="button" class="header-btn" aria-expanded="false" aria-controls="shift-log-popover" title="Журнал событий текущей смены">
+          <i data-lucide="scroll-text" aria-hidden="true"></i>
+          <span>Журнал</span>
+          <span id="shift-log-count" class="log-count" hidden>0</span>
+        </button>
+
+        <section id="shift-log-popover" class="log-popover" role="dialog" aria-label="Журнал смены" hidden>
+          <div class="log-popover-head">
+            <div class="log-popover-title">
+              <strong>Журнал смены</strong>
+              <span id="shift-log-subtitle" class="log-subtitle">События текущей сессии</span>
+            </div>
+            <div class="log-popover-actions">
+              <button id="shift-log-clear" type="button" class="btn-ghost btn-xs" hidden>Очистить</button>
+              <button id="shift-log-close" type="button" class="icon-close-btn" aria-label="Закрыть журнал">
+                <i data-lucide="x" aria-hidden="true"></i>
+              </button>
+            </div>
+          </div>
+          <div id="shift-log-list" class="log-list" role="log" aria-live="polite"></div>
+        </section>
+      </div>
+
       <button id="inspector-toggle" type="button" class="inspector-btn" aria-pressed="false" title="Показать технические заголовки, HTTP-коды и ID">
         <i data-lucide="sliders-horizontal" aria-hidden="true"></i>
         <span>Инспектор</span>
@@ -45,17 +69,24 @@
           <div class="fleet-controls">
             <div class="section-head">
               <h1>Транспорт рядом <span id="count" class="count-pill">0</span></h1>
-              <button id="fleet-refresh" type="button" class="btn-ghost" title="Обновить позиции транспорта">
-                <i data-lucide="refresh-cw" aria-hidden="true"></i>
-                <span>Обновить</span>
-              </button>
+              <div class="section-head-actions">
+                <button id="live-toggle" type="button" class="live-btn" aria-pressed="true" title="Автообновление каждые 3 сек — нажмите для паузы">
+                  <span class="live-dot" aria-hidden="true"></span>
+                  <span id="live-toggle-label">Live</span>
+                </button>
+                <button id="fleet-refresh" type="button" class="btn-ghost icon-only-btn" aria-label="Обновить позиции сейчас" title="Обновить позиции сейчас">
+                  <i data-lucide="refresh-cw" aria-hidden="true"></i>
+                </button>
+              </div>
             </div>
 
             <form id="fleet-search-form" class="search-box" role="search" novalidate>
               <i data-lucide="search" aria-hidden="true"></i>
-              <label class="sr-only" for="fleet-search">Поиск машины по ID</label>
-              <input id="fleet-search" type="search" inputmode="numeric" autocomplete="off" placeholder="Поиск машины по ID (напр. 1, 3)">
+              <label class="sr-only" for="fleet-search">Поиск по ID машины или маршруту</label>
+              <input id="fleet-search" type="search" inputmode="search" autocomplete="off" placeholder="ID машины или маршрут (1, 13, Т5)">
             </form>
+
+            <div id="route-filters" class="route-filters" role="group" aria-label="Фильтр по маршрутам" hidden></div>
 
             <div id="fleet-error" class="banner error" role="alert" hidden></div>
           </div>
@@ -86,9 +117,10 @@
             <span class="sr-only">Радиус поиска</span>
             <select id="radius" aria-label="Радиус поиска">
               <option value="0.5">500 м</option>
-              <option value="1" selected>1 км</option>
-              <option value="2">2 км</option>
+              <option value="1">1 км</option>
+              <option value="2" selected>2 км</option>
               <option value="5">5 км</option>
+              <option value="10">10 км</option>
             </select>
             <i data-lucide="chevron-down" class="select-chevron" aria-hidden="true"></i>
           </label>
@@ -416,6 +448,8 @@
       </div>
     </section>
   </main>
+
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 
   <script type="module" src="/main.js"></script>
 </body>

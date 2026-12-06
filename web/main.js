@@ -30,6 +30,10 @@ import {
   AlertCircle,
   CalendarClock,
   Wrench,
+  ScrollText,
+  Gauge,
+  Signpost,
+  Info,
 } from 'lucide'
 import {
   createFallbackStyle,
@@ -37,6 +41,9 @@ import {
   createCircleGeoJSON,
   getCircleBounds,
   haversineMeters,
+  computeBearingDeg,
+  findNearestStop,
+  estimateRouteHeadingDeg,
 } from './map-style.js'
 import './style.css'
 
@@ -69,6 +76,10 @@ const ICON_SET = {
   AlertCircle,
   CalendarClock,
   Wrench,
+  ScrollText,
+  Gauge,
+  Signpost,
+  Info,
 }
 
 const renderIcons = () => createIcons({ icons: ICON_SET })
@@ -85,7 +96,18 @@ const esc = value =>
 const ORIGIN = { lat: 55.0302, lng: 82.9204 }
 const DEFAULT_3D_PITCH = 46
 const DEFAULT_3D_BEARING = -12
-const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const LIVE_POLL_MS = 3000
+const MARKER_ANIM_MS = 2800
+const SHIFT_LOG_STORAGE_KEY = 'nsk-dispatch-shift-log-v1'
+const MAX_SHIFT_LOG_ENTRIES = 50
+const MAX_VISIBLE_TOASTS = 3
+
+const reducedMotionMedia = window.matchMedia('(prefers-reduced-motion: reduce)')
+let prefersReducedMotion = reducedMotionMedia.matches
+reducedMotionMedia.addEventListener('change', e => {
+  prefersReducedMotion = e.matches
+})
+
 const darkSchemeMedia = window.matchMedia('(prefers-color-scheme: dark)')
 const mobileMedia = window.matchMedia('(max-width: 820px)')
 
@@ -93,6 +115,18 @@ const KIND_LABELS = {
   bus: 'Автобус',
   trolleybus: 'Троллейбус',
   tram: 'Трамвай',
+}
+
+const TAB_TO_PARAM = {
+  'tab-fleet': 'fleet',
+  'tab-schedule': 'schedule',
+  'tab-inspections': 'inspections',
+}
+
+const PARAM_TO_TAB = {
+  fleet: 'tab-fleet',
+  schedule: 'tab-schedule',
+  inspections: 'tab-inspections',
 }
 
 function transportKindLabel(kind) {
@@ -104,6 +138,13 @@ function formatClock(date = new Date()) {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
+  })
+}
+
+function formatShortTime(date = new Date()) {
+  return date.toLocaleTimeString('ru-RU', {
+    hour: '2-digit',
+    minute: '2-digit',
   })
 }
 
@@ -139,22 +180,44 @@ function formatDistance(distanceKm) {
   return `${km.toFixed(2)} км`
 }
 
+function formatMeters(meters) {
+  const m = Math.round(Number(meters))
+  if (!Number.isFinite(m)) return '—'
+  if (m < 1000) return `${m} м`
+  return `${(m / 1000).toFixed(1)} км`
+}
+
 function getAgeInfo(generatedAt) {
   const ts = Date.parse(generatedAt)
   if (Number.isNaN(ts)) {
-    return { seconds: 0, text: '—', old: false }
+    return { seconds: 0, text: '—', warn: false, old: false }
   }
   const seconds = Math.max(0, Math.round((Date.now() - ts) / 1000))
+  const warn = seconds >= 180
   const old = seconds >= 300
   if (seconds < 60) {
-    return { seconds, text: `${seconds} сек назад`, old }
+    return { seconds, text: `${seconds} сек назад`, warn, old }
   }
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) {
-    return { seconds, text: `${minutes} мин назад`, old }
+    return { seconds, text: `${minutes} мин назад`, warn, old }
   }
   const hours = Math.floor(minutes / 60)
-  return { seconds, text: `${hours} ч назад`, old }
+  return { seconds, text: `${hours} ч назад`, warn, old }
+}
+
+function getAdmissionWarning(isoDate) {
+  if (!isoDate) return null
+  const expiryMs = Date.parse(`${isoDate}T23:59:59`)
+  if (Number.isNaN(expiryMs)) return null
+  const daysLeft = Math.ceil((expiryMs - Date.now()) / 86_400_000)
+  if (daysLeft < 0) {
+    return { tone: 'danger', text: 'Допуск истёк', daysLeft }
+  }
+  if (daysLeft <= 30) {
+    return { tone: 'warn', text: 'Допуск скоро истекает', daysLeft }
+  }
+  return null
 }
 
 function localDatetimeToNskIso(value) {
@@ -170,16 +233,217 @@ function formatISODate(date) {
 }
 
 /* =========================
-   Inspector Toggle & Silent Connection Alert
+   Inline Lightweight SVGs for Live Pins / Rows
+   ========================= */
+const INLINE_BUS_SVG =
+  '<svg class="pin-bus-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6 2 7"/><path d="M10 6h4"/><path d="m22 7-2-1"/><rect width="16" height="16" x="4" y="3" rx="2"/><path d="M4 11h16"/><path d="M8 15h.01"/><path d="M16 15h.01"/><path d="M6 19v2"/><path d="M18 21v-2"/></svg>'
+
+const INLINE_CLOCK_SVG =
+  '<svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
+
+const INLINE_HEADING_SVG =
+  '<svg viewBox="0 0 26 26" aria-hidden="true"><path d="M13 1.5L17.2 8.8H8.8L13 1.5Z" fill="var(--route-color, #0a58ca)" stroke="#ffffff" stroke-width="1.4" stroke-linejoin="round"/></svg>'
+
+/* =========================
+   Toasts & Shift Activity Log
+   ========================= */
+const toastContainerEl = $('#toast-container')
+const shiftLogToggleEl = $('#shift-log-toggle')
+const shiftLogCountEl = $('#shift-log-count')
+const shiftLogPopoverEl = $('#shift-log-popover')
+const shiftLogListEl = $('#shift-log-list')
+const shiftLogClearEl = $('#shift-log-clear')
+const shiftLogCloseEl = $('#shift-log-close')
+
+let shiftLogEntries = []
+let lastDedupeKey = null
+
+function loadShiftLogFromSession() {
+  try {
+    const raw = sessionStorage.getItem(SHIFT_LOG_STORAGE_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      shiftLogEntries = parsed.slice(0, MAX_SHIFT_LOG_ENTRIES)
+    }
+  } catch {
+    shiftLogEntries = []
+  }
+}
+
+function saveShiftLogToSession() {
+  try {
+    sessionStorage.setItem(SHIFT_LOG_STORAGE_KEY, JSON.stringify(shiftLogEntries))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function renderShiftLog() {
+  const count = shiftLogEntries.length
+  shiftLogCountEl.textContent = String(count)
+  shiftLogCountEl.hidden = count === 0
+  shiftLogClearEl.hidden = count === 0
+
+  if (!count) {
+    shiftLogListEl.innerHTML =
+      '<p class="log-empty">Событий в текущей смене пока нет. Действия с нарядами, осмотрами и машинами появятся здесь.</p>'
+    return
+  }
+
+  shiftLogListEl.innerHTML = shiftLogEntries
+    .map(
+      entry => `
+      <div class="log-entry" data-tone="${esc(entry.tone || 'info')}">
+        <span class="log-dot" aria-hidden="true"></span>
+        <span class="log-time">${esc(entry.time)}</span>
+        <span class="log-msg">${esc(entry.message)}</span>
+      </div>
+    `
+    )
+    .join('')
+}
+
+function addShiftLog(message, { tone = 'info', dedupeKey = null } = {}) {
+  if (dedupeKey && dedupeKey === lastDedupeKey && shiftLogEntries.length > 0) {
+    return
+  }
+  lastDedupeKey = dedupeKey
+  shiftLogEntries.unshift({
+    time: formatShortTime(),
+    message,
+    tone,
+  })
+  if (shiftLogEntries.length > MAX_SHIFT_LOG_ENTRIES) {
+    shiftLogEntries.length = MAX_SHIFT_LOG_ENTRIES
+  }
+  saveShiftLogToSession()
+  renderShiftLog()
+}
+
+function setShiftLogOpen(open) {
+  shiftLogPopoverEl.hidden = !open
+  shiftLogToggleEl.setAttribute('aria-expanded', String(open))
+}
+
+shiftLogToggleEl.addEventListener('click', e => {
+  e.stopPropagation()
+  setShiftLogOpen(shiftLogPopoverEl.hidden)
+})
+
+shiftLogCloseEl.addEventListener('click', () => setShiftLogOpen(false))
+
+shiftLogClearEl.addEventListener('click', () => {
+  shiftLogEntries = []
+  lastDedupeKey = null
+  saveShiftLogToSession()
+  renderShiftLog()
+})
+
+document.addEventListener('click', e => {
+  if (
+    !shiftLogPopoverEl.hidden &&
+    !shiftLogPopoverEl.contains(e.target) &&
+    !shiftLogToggleEl.contains(e.target)
+  ) {
+    setShiftLogOpen(false)
+  }
+})
+
+function showToast({ title, detail = '', tone = 'info', durationMs = 3500 }) {
+  if (!toastContainerEl || !title) return
+
+  const iconName =
+    tone === 'success'
+      ? 'check-circle-2'
+      : tone === 'error'
+        ? 'alert-circle'
+        : tone === 'warning'
+          ? 'alert-triangle'
+          : 'info'
+
+  const toastEl = document.createElement('div')
+  toastEl.className = 'toast'
+  toastEl.dataset.tone = tone
+  toastEl.setAttribute('role', tone === 'error' ? 'alert' : 'status')
+  toastEl.innerHTML = `
+    <span class="toast-icon" aria-hidden="true"><i data-lucide="${iconName}"></i></span>
+    <div class="toast-body">
+      <div class="toast-title">${esc(title)}</div>
+      ${detail ? `<div class="toast-detail">${esc(detail)}</div>` : ''}
+    </div>
+    <button type="button" class="toast-close" aria-label="Скрыть уведомление">
+      <i data-lucide="x" aria-hidden="true"></i>
+    </button>
+  `
+
+  while (toastContainerEl.children.length >= MAX_VISIBLE_TOASTS) {
+    toastContainerEl.firstElementChild?.remove()
+  }
+
+  toastContainerEl.append(toastEl)
+  renderIcons()
+
+  let dismissed = false
+  let timer = null
+
+  const dismiss = () => {
+    if (dismissed) return
+    dismissed = true
+    clearTimeout(timer)
+    toastEl.classList.add('is-leaving')
+    setTimeout(() => toastEl.remove(), prefersReducedMotion ? 10 : 190)
+  }
+
+  const startTimer = () => {
+    clearTimeout(timer)
+    timer = setTimeout(dismiss, durationMs)
+  }
+
+  toastEl.querySelector('.toast-close')?.addEventListener('click', dismiss)
+  toastEl.addEventListener('mouseenter', () => clearTimeout(timer))
+  toastEl.addEventListener('mouseleave', startTimer)
+
+  startTimer()
+}
+
+/* =========================
+   URL State Sync
+   ========================= */
+let isBooting = true
+
+function syncUrlState() {
+  if (isBooting) return
+  const params = new URLSearchParams()
+  params.set('tab', TAB_TO_PARAM[activeTabId] || 'fleet')
+  params.set('radius', radiusEl.value || '2')
+  if (selectedRouteId) {
+    params.set('route', selectedRouteId)
+  }
+  if (selectedVehicleId !== null) {
+    params.set('vehicle', String(selectedVehicleId))
+  }
+  if (document.body.dataset.inspector === 'true') {
+    params.set('inspector', '1')
+  }
+  const nextQuery = params.toString()
+  const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`
+  window.history.replaceState(null, '', nextUrl)
+}
+
+/* =========================
+   Inspector Toggle & Connection Alert
    ========================= */
 const inspectorToggleEl = $('#inspector-toggle')
 const connAlertEl = $('#conn-alert')
 const connAlertTextEl = $('#conn-alert-text')
+let wasConnectionLost = false
 
 function setInspectorMode(enabled) {
   document.body.dataset.inspector = String(enabled)
   inspectorToggleEl.setAttribute('aria-pressed', String(enabled))
   syncInspCustomFieldsVisibility()
+  syncUrlState()
 }
 
 inspectorToggleEl.addEventListener('click', () => {
@@ -190,10 +454,27 @@ inspectorToggleEl.addEventListener('click', () => {
 function setConnectionError(message) {
   if (!message) {
     connAlertEl.hidden = true
+    if (wasConnectionLost) {
+      wasConnectionLost = false
+      showToast({
+        title: 'Связь с сервером восстановлена',
+        tone: 'success',
+      })
+      addShiftLog('Связь с сервером восстановлена', { tone: 'success' })
+    }
     return
   }
   connAlertTextEl.textContent = message
   connAlertEl.hidden = false
+  if (!wasConnectionLost) {
+    wasConnectionLost = true
+    showToast({
+      title: message,
+      detail: 'Проверьте доступность сервера API',
+      tone: 'error',
+    })
+    addShiftLog(`Сетевая ошибка: ${message}`, { tone: 'error', dedupeKey: 'conn-lost' })
+  }
 }
 
 connAlertEl.addEventListener('click', () => {
@@ -292,11 +573,16 @@ function activateTab(tabId, { focus = false } = {}) {
     panel.hidden = panel.getAttribute('aria-labelledby') !== tabId
   }
 
+  syncUrlState()
+
   if (tabId === 'tab-fleet') {
     requestAnimationFrame(() => {
       map.resize()
       spreadOverlappingPins()
     })
+    if (liveEnabled && !isBooting) {
+      loadNearby({ fit: false, silent: true })
+    }
   } else if (tabId === 'tab-schedule' && !scheduleLoaded) {
     scheduleLoaded = true
     loadSchedule()
@@ -327,35 +613,189 @@ for (const btn of tabButtons) {
 }
 
 /* =========================
-   Tab 1: MapLibre GL Vector 2D/3D Map & Fleet
+   Tab 1: Routes Dataset, MapLibre GL 2D/3D Map, Live Fleet
    ========================= */
 const fleetMasterEl = $('#fleet-master')
 const vehicleDetailEl = $('#vehicle-detail')
 const rowsEl = $('#rows')
 const searchEl = $('#fleet-search')
+const routeFiltersEl = $('#route-filters')
 const radiusEl = $('#radius')
 const fleetErrorEl = $('#fleet-error')
 const tileErrorEl = $('#tile-error')
 const toggle3dEl = $('#toggle-3d')
 const toggle3dLabelEl = $('#toggle-3d-label')
 const compassBtnEl = $('#compass-reset')
+const liveToggleEl = $('#live-toggle')
+const liveToggleLabelEl = $('#live-toggle-label')
 
 let is3DMode = true
 let isDarkMap = darkSchemeMedia.matches
 let searchCenter = { ...ORIGIN }
 let nearbyItems = []
-let renderedMarkers = []
 let selectedVehicleId = null
 let selectedOverview = null
+let selectedRouteId = null
 let nearbySeq = 0
 let overviewSeq = 0
 let vectorTileErrors = 0
+
+// Novosibirsk routes dataset (loaded asynchronously from /routes-nsk.json)
+let routesList = []
+const routesById = new Map()
+const vehicleMetaById = new Map()
+
+// Live mode, persistent markers & telemetry history
+let liveEnabled = true
+let isLivePollInFlight = false
+const vehicleMarkers = new Map() // Map<vehicleId, MarkerEntry>
+const vehicleTelemetry = new Map() // Map<vehicleId, TelemetryEntry>
+const animatingMarkers = new Set()
+let markerAnimRaf = null
+
+function getRouteShortLabel(route) {
+  if (!route) return ''
+  return route.kind === 'trolleybus' ? `Т${route.ref}` : String(route.ref)
+}
+
+function getRouteFullTitle(route) {
+  if (!route) return ''
+  const kindPrefix = transportKindLabel(route.kind)
+  if (route.name?.startsWith(kindPrefix)) {
+    return route.name
+  }
+  return `${kindPrefix} №${route.ref} · ${route.name}`
+}
+
+function getRouteForVehicle(vehicleId) {
+  const meta = vehicleMetaById.get(Number(vehicleId))
+  if (!meta?.route_id) return null
+  return routesById.get(meta.route_id) || null
+}
+
+function getActiveHighlightedRoute() {
+  if (selectedVehicleId !== null) {
+    const vehRoute = getRouteForVehicle(selectedVehicleId)
+    if (vehRoute) return vehRoute
+  }
+  if (selectedRouteId) {
+    return routesById.get(selectedRouteId) || null
+  }
+  return null
+}
+
+function renderRouteFilters() {
+  if (!routesList.length) {
+    routeFiltersEl.hidden = true
+    routeFiltersEl.innerHTML = ''
+    return
+  }
+
+  routeFiltersEl.hidden = false
+  const chips = [
+    `<button type="button" class="route-chip" data-route="" aria-pressed="${String(!selectedRouteId)}">Все</button>`,
+    ...routesList.map(route => {
+      const active = selectedRouteId === route.id
+      const shortLabel = getRouteShortLabel(route)
+      return `
+        <button
+          type="button"
+          class="route-chip"
+          data-route="${esc(route.id)}"
+          aria-pressed="${String(active)}"
+          style="--chip-color:${esc(route.color)}"
+          title="${esc(getRouteFullTitle(route))}"
+        >
+          <span class="route-dot" style="background:${esc(route.color)}" aria-hidden="true"></span>
+          <span>${esc(shortLabel)}</span>
+        </button>
+      `
+    }),
+  ]
+  routeFiltersEl.innerHTML = chips.join('')
+
+  for (const chip of routeFiltersEl.querySelectorAll('.route-chip')) {
+    chip.addEventListener('click', () => {
+      const routeId = chip.dataset.route || null
+      const nextRouteId = routeId && routeId === selectedRouteId ? null : routeId
+      setSelectedRoute(nextRouteId)
+    })
+  }
+}
+
+function setSelectedRoute(routeId, { silentLog = false } = {}) {
+  selectedRouteId = routeId && routesById.has(routeId) ? routeId : null
+  renderRouteFilters()
+  updateActiveRouteLayers()
+  renderFleet({ fit: false })
+  syncUrlState()
+
+  if (!silentLog) {
+    if (selectedRouteId) {
+      const r = routesById.get(selectedRouteId)
+      addShiftLog(`Фильтр: маршрут ${getRouteShortLabel(r)}`, { tone: 'info' })
+    } else {
+      addShiftLog('Фильтр маршрутов сброшен (все маршруты)', { tone: 'info' })
+    }
+  }
+}
+
+async function loadRoutesDataset() {
+  try {
+    const res = await fetch('/routes-nsk.json')
+    if (!res.ok) return
+    const data = await res.json()
+    if (!Array.isArray(data?.routes)) return
+
+    routesList = data.routes
+    routesById.clear()
+    vehicleMetaById.clear()
+
+    for (const route of routesList) {
+      routesById.set(route.id, route)
+    }
+    if (Array.isArray(data.vehicles)) {
+      for (const v of data.vehicles) {
+        vehicleMetaById.set(Number(v.vehicle_id), v)
+      }
+    }
+
+    if (selectedRouteId && !routesById.has(selectedRouteId)) {
+      selectedRouteId = null
+      syncUrlState()
+    }
+
+    renderRouteFilters()
+
+    // Backfill route tangent heading for any vehicles already observed before routes loaded
+    for (const [id, tel] of vehicleTelemetry.entries()) {
+      if (tel.headingDeg === null) {
+        const route = getRouteForVehicle(id)
+        const est = estimateRouteHeadingDeg(route, tel.lat, tel.lng)
+        if (est !== null) {
+          tel.headingDeg = est
+        }
+      }
+    }
+
+    if (map.isStyleLoaded()) {
+      ensureRouteLayers()
+    }
+
+    renderFleet({ fit: false })
+    if (selectedOverview) {
+      renderVehicleDetailCard(selectedOverview)
+    }
+  } catch {
+    // Soft fallback: app works normally without routes-nsk.json
+  }
+}
 
 const map = new maplibregl.Map({
   container: 'map',
   style: createFallbackStyle(isDarkMap),
   center: [ORIGIN.lng, ORIGIN.lat],
-  zoom: 14.3,
+  zoom: 13.6,
   pitch: DEFAULT_3D_PITCH,
   bearing: DEFAULT_3D_BEARING,
   minZoom: 9,
@@ -365,20 +805,18 @@ const map = new maplibregl.Map({
   canvasContextAttributes: { antialias: true },
 })
 
-// Separate corners so scale bar and attribution NEVER overlap
 map.addControl(new maplibregl.ScaleControl({ maxWidth: 100, unit: 'metric' }), 'bottom-left')
 map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
 
-const BUS_ICON = '<i data-lucide="bus-front" aria-hidden="true"></i>'
 const CLOCK_ICON = '<i data-lucide="clock" aria-hidden="true"></i>'
 const PIN_ICON = '<i data-lucide="map-pin" aria-hidden="true"></i>'
 const CROSSHAIR_ICON = '<i data-lucide="crosshair" aria-hidden="true"></i>'
+const GAUGE_ICON = '<i data-lucide="gauge" aria-hidden="true"></i>'
+const SIGNPOST_ICON = '<i data-lucide="signpost" aria-hidden="true"></i>'
 
 function syncSidebarLayout() {
   const detailOpen = selectedVehicleId !== null
   vehicleDetailEl.hidden = !detailOpen
-  // Desktop: Master -> Detail transition inside sidebar (no empty white void)
-  // Mobile: Master stays visible; Detail floats as a bottom sheet
   fleetMasterEl.hidden = detailOpen && !mobileMedia.matches
 }
 
@@ -421,8 +859,81 @@ function getSearchCenterGeoJSON() {
   }
 }
 
+function getRoutesBaseGeoJSON() {
+  return {
+    type: 'FeatureCollection',
+    features: routesList
+      .filter(r => Array.isArray(r.coordinates) && r.coordinates.length >= 2)
+      .map(r => ({
+        type: 'Feature',
+        properties: {
+          id: r.id,
+          ref: r.ref,
+          color: r.color || '#0a58ca',
+          name: r.name || '',
+        },
+        geometry: {
+          type: 'LineString',
+          coordinates: r.coordinates,
+        },
+      })),
+  }
+}
+
+function getActiveRouteGeoJSON() {
+  const active = getActiveHighlightedRoute()
+  if (!active || !Array.isArray(active.coordinates) || active.coordinates.length < 2) {
+    return { type: 'FeatureCollection', features: [] }
+  }
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: {
+          id: active.id,
+          ref: active.ref,
+          color: active.color || '#0a58ca',
+          name: active.name || '',
+        },
+        geometry: {
+          type: 'LineString',
+          coordinates: active.coordinates,
+        },
+      },
+    ],
+  }
+}
+
+function getActiveStopsGeoJSON() {
+  const active = getActiveHighlightedRoute()
+  if (!active || !Array.isArray(active.stops) || !active.stops.length) {
+    return { type: 'FeatureCollection', features: [] }
+  }
+  return {
+    type: 'FeatureCollection',
+    features: active.stops.map((stop, index) => ({
+      type: 'Feature',
+      properties: {
+        name: stop.name,
+        color: active.color || '#0a58ca',
+        order: index,
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [stop.lng, stop.lat],
+      },
+    })),
+  }
+}
+
+function getUnderBuildingsBeforeId() {
+  if (map.getLayer('building-3d')) return 'building-3d'
+  return map.getStyle()?.layers?.find(l => l.type === 'symbol')?.id
+}
+
 function ensureSearchAreaLayers() {
-  const radiusKm = Number(radiusEl.value) || 1
+  const radiusKm = Number(radiusEl.value) || 2
   const circleData = createCircleGeoJSON(searchCenter, radiusKm)
   const centerData = getSearchCenterGeoJSON()
 
@@ -439,9 +950,7 @@ function ensureSearchAreaLayers() {
   }
 
   const accentColor = isDarkMap ? '#60a5fa' : '#0a58ca'
-  const fillBeforeId = map.getLayer('building-3d')
-    ? 'building-3d'
-    : map.getStyle()?.layers?.find(l => l.type === 'symbol')?.id
+  const fillBeforeId = getUnderBuildingsBeforeId()
 
   if (!map.getLayer('search-area-fill')) {
     map.addLayer(
@@ -451,7 +960,7 @@ function ensureSearchAreaLayers() {
         source: 'search-area',
         paint: {
           'fill-color': accentColor,
-          'fill-opacity': isDarkMap ? 0.09 : 0.055,
+          'fill-opacity': isDarkMap ? 0.085 : 0.05,
         },
       },
       fillBeforeId
@@ -477,7 +986,6 @@ function ensureSearchAreaLayers() {
     )
   }
 
-  // Hollow slate target ring — visually distinct from solid blue live bus dots
   if (!map.getLayer('search-center-ring')) {
     map.addLayer({
       id: 'search-center-ring',
@@ -493,8 +1001,149 @@ function ensureSearchAreaLayers() {
   }
 }
 
+function ensureRouteLayers() {
+  if (!map.isStyleLoaded()) return
+
+  const baseData = getRoutesBaseGeoJSON()
+  const activeData = getActiveRouteGeoJSON()
+  const stopsData = getActiveStopsGeoJSON()
+
+  if (!map.getSource('nsk-routes')) {
+    map.addSource('nsk-routes', { type: 'geojson', data: baseData })
+  } else {
+    map.getSource('nsk-routes').setData(baseData)
+  }
+
+  if (!map.getSource('nsk-route-active')) {
+    map.addSource('nsk-route-active', { type: 'geojson', data: activeData })
+  } else {
+    map.getSource('nsk-route-active').setData(activeData)
+  }
+
+  if (!map.getSource('nsk-route-stops')) {
+    map.addSource('nsk-route-stops', { type: 'geojson', data: stopsData })
+  } else {
+    map.getSource('nsk-route-stops').setData(stopsData)
+  }
+
+  const underBuildingsId = getUnderBuildingsBeforeId()
+  const firstSymbolId = map.getStyle()?.layers?.find(l => l.type === 'symbol')?.id
+
+  if (!map.getLayer('nsk-routes-base')) {
+    map.addLayer(
+      {
+        id: 'nsk-routes-base',
+        type: 'line',
+        source: 'nsk-routes',
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': 3,
+          'line-opacity': 0.32,
+        },
+      },
+      underBuildingsId
+    )
+  }
+
+  if (!map.getLayer('nsk-route-active-casing')) {
+    map.addLayer(
+      {
+        id: 'nsk-route-active-casing',
+        type: 'line',
+        source: 'nsk-route-active',
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': isDarkMap ? '#0e141c' : '#ffffff',
+          'line-width': 7.5,
+          'line-opacity': 0.88,
+        },
+      },
+      underBuildingsId
+    )
+  }
+
+  if (!map.getLayer('nsk-route-active')) {
+    map.addLayer(
+      {
+        id: 'nsk-route-active',
+        type: 'line',
+        source: 'nsk-route-active',
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': 4.5,
+          'line-opacity': 0.9,
+        },
+      },
+      underBuildingsId
+    )
+  }
+
+  if (!map.getLayer('nsk-route-stops-circle')) {
+    map.addLayer(
+      {
+        id: 'nsk-route-stops-circle',
+        type: 'circle',
+        source: 'nsk-route-stops',
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 3.8, 14, 5.4, 16, 6.5],
+          'circle-color': isDarkMap ? '#141b24' : '#ffffff',
+          'circle-stroke-color': ['get', 'color'],
+          'circle-stroke-width': 2.5,
+        },
+      },
+      firstSymbolId
+    )
+  }
+
+  const hasGlyphs = Boolean(map.getStyle()?.glyphs)
+  if (hasGlyphs && !map.getLayer('nsk-route-stops-label')) {
+    map.addLayer({
+      id: 'nsk-route-stops-label',
+      type: 'symbol',
+      source: 'nsk-route-stops',
+      layout: {
+        'text-field': ['get', 'name'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10.5, 14, 12, 16, 13],
+        'text-offset': [0, 1.05],
+        'text-anchor': 'top',
+        'text-max-width': 12,
+        'text-padding': 4,
+      },
+      paint: {
+        'text-color': isDarkMap ? '#f1f5f9' : '#0f172a',
+        'text-halo-color': isDarkMap ? 'rgba(18, 24, 32, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+        'text-halo-width': 1.7,
+      },
+    })
+  }
+}
+
+function updateActiveRouteLayers() {
+  if (!map.isStyleLoaded()) return
+  const activeSource = map.getSource('nsk-route-active')
+  const stopsSource = map.getSource('nsk-route-stops')
+  if (activeSource) {
+    activeSource.setData(getActiveRouteGeoJSON())
+  }
+  if (stopsSource) {
+    stopsSource.setData(getActiveStopsGeoJSON())
+  }
+}
+
 function fitToSearchArea({ animate = true } = {}) {
-  const radiusKm = Number(radiusEl.value) || 1
+  const radiusKm = Number(radiusEl.value) || 2
   const bounds = getCircleBounds(searchCenter, radiusKm)
   map.fitBounds(bounds, {
     padding: mobileMedia.matches
@@ -514,18 +1163,116 @@ function updateCenterLabel() {
   $('#home span').textContent = isOrigin ? 'Площадь Ленина' : 'К площади Ленина'
 }
 
+/* =========================
+   Telemetry (Speed & Heading) & Persistent Smooth Markers
+   ========================= */
+function updateTelemetryFromPoint(vehicleId, { latitude, longitude, generated_at, revision }) {
+  const id = Number(vehicleId)
+  const lat = Number(latitude)
+  const lng = Number(longitude)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+
+  const rev = Number.isFinite(Number(revision)) ? Number(revision) : null
+  const obsTimeMs = Date.parse(generated_at) || Date.now()
+  const nowMs = Date.now()
+  const prev = vehicleTelemetry.get(id)
+
+  if (!prev) {
+    const route = getRouteForVehicle(id)
+    const initialHeading = estimateRouteHeadingDeg(route, lat, lng)
+    const entry = {
+      lat,
+      lng,
+      revision: rev,
+      timeMs: obsTimeMs,
+      observedAtMs: nowMs,
+      headingDeg: initialHeading,
+      speedKmh: null,
+      moving: null,
+    }
+    vehicleTelemetry.set(id, entry)
+    return entry
+  }
+
+  const isNewRevision = rev !== null && prev.revision !== null && rev > prev.revision
+  const distM = haversineMeters({ lat: prev.lat, lng: prev.lng }, { lat, lng })
+  const coordsChanged = distM >= 0.8
+
+  if (!isNewRevision && !coordsChanged) {
+    return prev
+  }
+
+  let dtSec = (obsTimeMs - prev.timeMs) / 1000
+  if (!Number.isFinite(dtSec) || dtSec <= 0.25 || dtSec > 120) {
+    dtSec = Math.max(0.5, (nowMs - prev.observedAtMs) / 1000)
+  }
+
+  let headingDeg = prev.headingDeg
+  let speedKmh = prev.speedKmh
+  let moving = prev.moving
+
+  if (distM >= 1.5 && distM < 1500) {
+    headingDeg = computeBearingDeg({ lat: prev.lat, lng: prev.lng }, { lat, lng })
+    const rawSpeed = Math.min(110, Math.max(0, (distM / dtSec) * 3.6))
+    speedKmh =
+      prev.speedKmh !== null && Number.isFinite(prev.speedKmh)
+        ? rawSpeed * 0.65 + prev.speedKmh * 0.35
+        : rawSpeed
+    moving = speedKmh >= 3
+  } else if (isNewRevision && distM < 1.5) {
+    speedKmh = 0
+    moving = false
+  } else if (distM >= 1500) {
+    const route = getRouteForVehicle(id)
+    const est = estimateRouteHeadingDeg(route, lat, lng)
+    if (est !== null) headingDeg = est
+  }
+
+  const next = {
+    lat,
+    lng,
+    revision: rev !== null ? rev : prev.revision,
+    timeMs: obsTimeMs,
+    observedAtMs: nowMs,
+    headingDeg,
+    speedKmh,
+    moving,
+  }
+  vehicleTelemetry.set(id, next)
+  return next
+}
+
+function formatTelemetrySpeedStatus(tel) {
+  if (!tel || tel.speedKmh === null || !Number.isFinite(tel.speedKmh)) {
+    return liveEnabled ? 'На линии · расчёт скорости…' : 'На линии'
+  }
+  if (!tel.moving || tel.speedKmh < 3) {
+    return 'На остановке'
+  }
+  return `~${Math.round(tel.speedKmh)} км/ч · В движении`
+}
+
+function formatCompactSpeed(tel) {
+  if (!tel || tel.speedKmh === null || !Number.isFinite(tel.speedKmh)) return ''
+  if (!tel.moving || tel.speedKmh < 3) return 'На остановке'
+  return `~${Math.round(tel.speedKmh)} км/ч`
+}
+
 function spreadOverlappingPins() {
-  if (!renderedMarkers.length) return
-  const points = renderedMarkers.map(entry => ({
-    ...entry,
-    pt: map.project([entry.lng, entry.lat]),
-    ox: 0,
-    oy: 0,
-  }))
+  if (!vehicleMarkers.size) return
+  const points = []
+  for (const entry of vehicleMarkers.values()) {
+    points.push({
+      entry,
+      pt: map.project([entry.lng, entry.lat]),
+      ox: 0,
+      oy: 0,
+    })
+  }
 
-  points.sort((a, b) => a.pt.x - b.pt.x || a.id - b.id)
+  points.sort((a, b) => a.pt.x - b.pt.x || a.entry.id - b.entry.id)
 
-  const MIN_DX = 74
+  const MIN_DX = 82
   const MIN_DY = 36
   for (let i = 0; i < points.length; i++) {
     for (let j = i + 1; j < points.length; j++) {
@@ -542,29 +1289,70 @@ function spreadOverlappingPins() {
   }
 
   for (const p of points) {
-    p.el.style.setProperty('--ox', `${p.ox}px`)
-    p.el.style.setProperty('--oy', `${p.oy}px`)
+    p.entry.el.style.setProperty('--ox', `${p.ox}px`)
+    p.entry.el.style.setProperty('--oy', `${p.oy}px`)
   }
 }
 
-function clearMapMarkers() {
-  for (const entry of renderedMarkers) {
-    entry.marker.remove()
+function applyMarkerHeading(entry, headingDeg) {
+  const headingEl = entry.headingEl
+  if (!headingEl) return
+  if (headingDeg === null || !Number.isFinite(headingDeg)) {
+    headingEl.dataset.visible = 'false'
+    return
   }
-  renderedMarkers = []
+  const adjusted = headingDeg - map.getBearing()
+  headingEl.dataset.visible = 'true'
+  entry.el.style.setProperty('--heading', `${adjusted.toFixed(1)}deg`)
 }
 
-function createBusMarker({ id, lat, lng, active }) {
+function updateAllMarkerHeadings() {
+  for (const entry of vehicleMarkers.values()) {
+    const tel = vehicleTelemetry.get(entry.id)
+    applyMarkerHeading(entry, tel ? tel.headingDeg : null)
+  }
+}
+
+function applyMarkerPresentation(entry, { active, route }) {
+  entry.active = active
+  const color = route?.color || 'var(--blue)'
+  const routeKey = route ? `${route.id}:${getRouteShortLabel(route)}` : ''
+
+  entry.el.classList.toggle('is-active', active)
+  entry.el.style.zIndex = active || entry.hover ? '25' : '10'
+  entry.el.style.setProperty('--route-color', color)
+
+  if (entry.routeKey !== routeKey) {
+    entry.routeKey = routeKey
+    if (route) {
+      const shortLabel = getRouteShortLabel(route)
+      entry.pillEl.classList.remove('no-route')
+      entry.pillEl.innerHTML = `<span class="pin-route-badge">${esc(shortLabel)}</span><span class="pin-veh-id">#${esc(entry.id)}</span>`
+      entry.el.setAttribute('aria-label', `${getRouteFullTitle(route)}, борт #${entry.id}`)
+    } else {
+      entry.pillEl.classList.add('no-route')
+      entry.pillEl.innerHTML = `${INLINE_BUS_SVG}<span>#${esc(entry.id)}</span>`
+      entry.el.setAttribute('aria-label', `Машина №${entry.id}`)
+    }
+  }
+}
+
+function createPersistentMarker({ id, lat, lng, active, route }) {
   const el = document.createElement('div')
-  el.className = `bus-marker${active ? ' is-active' : ''}`
+  el.className = 'bus-marker'
   el.dataset.id = String(id)
   el.setAttribute('role', 'button')
   el.setAttribute('tabindex', '-1')
-  el.setAttribute('aria-label', `Машина №${id}`)
   el.innerHTML = `
-    <span class="bus-marker-dot" aria-hidden="true"></span>
-    <span class="bus-marker-pill">${BUS_ICON}<span>${esc(id)}</span></span>
+    <div class="bus-marker-anchor">
+      <span class="bus-marker-heading" data-visible="false">${INLINE_HEADING_SVG}</span>
+      <span class="bus-marker-dot" aria-hidden="true"></span>
+      <span class="bus-marker-pill"></span>
+    </div>
   `
+  const headingEl = el.querySelector('.bus-marker-heading')
+  const pillEl = el.querySelector('.bus-marker-pill')
+
   el.addEventListener('click', e => {
     e.stopPropagation()
     openVehicleOverview(id, { pan: true })
@@ -573,13 +1361,232 @@ function createBusMarker({ id, lat, lng, active }) {
   const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
     .setLngLat([lng, lat])
     .addTo(map)
-  el.style.zIndex = active ? '20' : '10'
 
-  return { id, lat, lng, el, marker }
+  const entry = {
+    id,
+    lat,
+    lng,
+    fromLat: lat,
+    fromLng: lng,
+    toLat: lat,
+    toLng: lng,
+    animStart: 0,
+    animDuration: 0,
+    el,
+    headingEl,
+    pillEl,
+    marker,
+    active: false,
+    hover: false,
+    routeKey: null,
+  }
+
+  applyMarkerPresentation(entry, { active, route })
+  const tel = vehicleTelemetry.get(id)
+  applyMarkerHeading(entry, tel ? tel.headingDeg : null)
+
+  vehicleMarkers.set(id, entry)
+  return entry
+}
+
+function ensureMarkerAnimationLoop() {
+  if (markerAnimRaf !== null || !animatingMarkers.size) return
+
+  let lastSpreadTime = 0
+  const step = now => {
+    markerAnimRaf = null
+    if (!animatingMarkers.size) return
+
+    for (const entry of Array.from(animatingMarkers)) {
+      const elapsed = now - entry.animStart
+      const t = entry.animDuration > 0 ? Math.min(1, elapsed / entry.animDuration) : 1
+      entry.lat = entry.fromLat + (entry.toLat - entry.fromLat) * t
+      entry.lng = entry.fromLng + (entry.toLng - entry.fromLng) * t
+      entry.marker.setLngLat([entry.lng, entry.lat])
+      if (t >= 1) {
+        animatingMarkers.delete(entry)
+      }
+    }
+
+    if (now - lastSpreadTime >= 110 || !animatingMarkers.size) {
+      spreadOverlappingPins()
+      lastSpreadTime = now
+    }
+
+    if (animatingMarkers.size) {
+      markerAnimRaf = requestAnimationFrame(step)
+    }
+  }
+
+  markerAnimRaf = requestAnimationFrame(step)
+}
+
+function upsertPersistentMarker({ id, lat, lng, active, route }) {
+  const existing = vehicleMarkers.get(id)
+  if (!existing) {
+    return createPersistentMarker({ id, lat, lng, active, route })
+  }
+
+  applyMarkerPresentation(existing, { active, route })
+  const tel = vehicleTelemetry.get(id)
+  applyMarkerHeading(existing, tel ? tel.headingDeg : null)
+
+  const targetDeltaM = haversineMeters({ lat: existing.toLat, lng: existing.toLng }, { lat, lng })
+  if (targetDeltaM >= 0.5) {
+    const visualDeltaM = haversineMeters({ lat: existing.lat, lng: existing.lng }, { lat, lng })
+    if (prefersReducedMotion || visualDeltaM > 1500) {
+      animatingMarkers.delete(existing)
+      existing.lat = lat
+      existing.lng = lng
+      existing.fromLat = lat
+      existing.fromLng = lng
+      existing.toLat = lat
+      existing.toLng = lng
+      existing.marker.setLngLat([lng, lat])
+    } else {
+      existing.fromLat = existing.lat
+      existing.fromLng = existing.lng
+      existing.toLat = lat
+      existing.toLng = lng
+      existing.animStart = performance.now()
+      existing.animDuration = MARKER_ANIM_MS
+      animatingMarkers.add(existing)
+      ensureMarkerAnimationLoop()
+    }
+  }
+
+  return existing
+}
+
+function pruneMarkers(visibleIds) {
+  for (const [id, entry] of vehicleMarkers.entries()) {
+    if (!visibleIds.has(id)) {
+      animatingMarkers.delete(entry)
+      entry.marker.remove()
+      vehicleMarkers.delete(id)
+    }
+  }
+}
+
+/* =========================
+   Fleet Filtering, Row Reconciliation & Rendering
+   ========================= */
+function matchesFleetSearch(item, queryLower) {
+  if (!queryLower) return true
+  const idStr = String(item.vehicle_id)
+  if (idStr.includes(queryLower)) return true
+
+  const route = getRouteForVehicle(item.vehicle_id)
+  if (route) {
+    const shortLabel = getRouteShortLabel(route).toLowerCase()
+    const latinTLabel = route.kind === 'trolleybus' ? `t${route.ref}`.toLowerCase() : ''
+    if (
+      String(route.ref).toLowerCase() === queryLower ||
+      shortLabel.includes(queryLower) ||
+      (latinTLabel && latinTLabel.includes(queryLower)) ||
+      (route.name && route.name.toLowerCase().includes(queryLower)) ||
+      (route.subtitle && route.subtitle.toLowerCase().includes(queryLower))
+    ) {
+      return true
+    }
+  }
+
+  const meta = vehicleMetaById.get(Number(item.vehicle_id))
+  if (meta?.plate && meta.plate.toLowerCase().includes(queryLower)) {
+    return true
+  }
+
+  return false
+}
+
+function setMarkerHoverState(vehicleId, isHover) {
+  const entry = vehicleMarkers.get(vehicleId)
+  if (!entry) return
+  entry.hover = isHover
+  entry.el.classList.toggle('is-hover', isHover)
+  entry.el.style.zIndex = isHover || entry.active ? '25' : '10'
+}
+
+function buildFleetRowInnerHtml(item, route, age, tel) {
+  const id = item.vehicle_id
+  const compactSpeed = formatCompactSpeed(tel)
+  const badgeHtml = route
+    ? `<span class="row-route-badge" style="--route-color:${esc(route.color)}">${esc(getRouteShortLabel(route))}</span>`
+    : `<span class="row-icon">${INLINE_BUS_SVG}</span>`
+
+  return `
+    <b>
+      ${badgeHtml}
+      <span class="row-veh-meta">
+        <span class="row-veh-num">№${esc(id)}</span>
+        <span class="row-veh-speed" data-row-speed>${esc(compactSpeed)}</span>
+      </span>
+    </b>
+    <span class="row-dist" data-row-dist>${esc(formatDistance(item.distance_km))}</span>
+    <span class="age-cell ${age.old ? 'old' : age.warn ? 'warn' : ''}" data-ts="${esc(item.generated_at)}">${age.warn ? INLINE_CLOCK_SVG : ''}${esc(age.text)}</span>
+  `
+}
+
+function updateFleetRowElement(row, item, active, route, age, tel) {
+  row.setAttribute('aria-pressed', String(active))
+  row.classList.toggle('is-stale-warn', age.warn)
+
+  const routeKey = route ? route.id : ''
+  if (row.dataset.routeKey !== routeKey) {
+    row.dataset.routeKey = routeKey
+    row.innerHTML = buildFleetRowInnerHtml(item, route, age, tel)
+    return
+  }
+
+  const speedEl = row.querySelector('[data-row-speed]')
+  if (speedEl) {
+    const nextSpeed = formatCompactSpeed(tel)
+    if (speedEl.textContent !== nextSpeed) {
+      speedEl.textContent = nextSpeed
+    }
+  }
+
+  const distEl = row.querySelector('[data-row-dist]')
+  if (distEl) {
+    const nextDist = formatDistance(item.distance_km)
+    if (distEl.textContent !== nextDist) {
+      distEl.textContent = nextDist
+    }
+  }
+
+  const ageEl = row.querySelector('.age-cell')
+  if (ageEl) {
+    ageEl.dataset.ts = item.generated_at || ''
+    ageEl.classList.toggle('warn', age.warn && !age.old)
+    ageEl.classList.toggle('old', age.old)
+    const desiredHtml = `${age.warn ? INLINE_CLOCK_SVG : ''}${esc(age.text)}`
+    if (ageEl.innerHTML !== desiredHtml) {
+      ageEl.innerHTML = desiredHtml
+    }
+  }
+}
+
+function createFleetRowElement(item, active, route, age, tel) {
+  const id = item.vehicle_id
+  const row = document.createElement('button')
+  row.type = 'button'
+  row.className = `cols row${age.warn ? ' is-stale-warn' : ''}`
+  row.dataset.id = String(id)
+  row.dataset.routeKey = route ? route.id : ''
+  row.setAttribute('aria-pressed', String(active))
+  row.innerHTML = buildFleetRowInnerHtml(item, route, age, tel)
+
+  row.addEventListener('click', () => openVehicleOverview(id, { pan: true }))
+  row.addEventListener('mouseenter', () => setMarkerHoverState(id, true))
+  row.addEventListener('focus', () => setMarkerHoverState(id, true))
+  row.addEventListener('mouseleave', () => setMarkerHoverState(id, false))
+  row.addEventListener('blur', () => setMarkerHoverState(id, false))
+  return row
 }
 
 function renderFleet({ fit = false, updateCircle = false } = {}) {
-  const query = searchEl.value.trim()
+  const queryRaw = searchEl.value.trim()
+  const queryLower = queryRaw.toLowerCase()
 
   if (map.isStyleLoaded() && (updateCircle || fit || !map.getSource('search-area'))) {
     ensureSearchAreaLayers()
@@ -588,58 +1595,78 @@ function renderFleet({ fit = false, updateCircle = false } = {}) {
     fitToSearchArea({ animate: true })
   }
 
-  clearMapMarkers()
+  // Update telemetry for all received nearby vehicles
+  for (const item of nearbyItems) {
+    updateTelemetryFromPoint(item.vehicle_id, item)
+  }
 
   const filtered = nearbyItems
-    .filter(item => !query || String(item.vehicle_id).includes(query))
+    .filter(item => {
+      if (selectedRouteId) {
+        const route = getRouteForVehicle(item.vehicle_id)
+        if (!route || route.id !== selectedRouteId) return false
+      }
+      return matchesFleetSearch(item, queryLower)
+    })
     .slice()
-    .sort((a, b) => a.distance_km - b.distance_km)
+    .sort((a, b) => a.distance_km - b.distance_km || a.vehicle_id - b.vehicle_id)
 
   $('#count').textContent = String(filtered.length)
-  rowsEl.innerHTML = ''
+
+  // Reconcile DOM rows in-place to preserve scroll position, hover, and focus during 3s live updates
+  const scrollTop = rowsEl.scrollTop
+  const existingRowsById = new Map()
+  for (const child of Array.from(rowsEl.children)) {
+    if (child.classList.contains('row') && child.dataset.id) {
+      existingRowsById.set(Number(child.dataset.id), child)
+    } else {
+      child.remove()
+    }
+  }
 
   const renderedIds = new Set()
+  const visibleMarkerIds = new Set()
 
-  for (const item of filtered) {
+  filtered.forEach((item, index) => {
     const id = item.vehicle_id
     renderedIds.add(id)
+    visibleMarkerIds.add(id)
+
     const active = id === selectedVehicleId
+    const route = getRouteForVehicle(id)
     const age = getAgeInfo(item.generated_at)
+    const tel = vehicleTelemetry.get(id)
 
-    const row = document.createElement('button')
-    row.type = 'button'
-    row.className = 'cols row'
-    row.dataset.id = String(id)
-    row.setAttribute('aria-pressed', String(active))
-    row.innerHTML = `
-      <b><span class="row-icon">${BUS_ICON}</span><span>№${esc(id)}</span></b>
-      <span class="row-dist">${esc(formatDistance(item.distance_km))}</span>
-      <span class="age-cell ${age.old ? 'old' : ''}" data-ts="${esc(item.generated_at)}">${age.old ? CLOCK_ICON : ''}${esc(age.text)}</span>
-    `
-    rowsEl.append(row)
+    let row = existingRowsById.get(id)
+    if (row) {
+      updateFleetRowElement(row, item, active, route, age, tel)
+      existingRowsById.delete(id)
+    } else {
+      row = createFleetRowElement(item, active, route, age, tel)
+    }
 
-    const entry = createBusMarker({
+    const currentAtIdx = rowsEl.children[index]
+    if (currentAtIdx !== row) {
+      rowsEl.insertBefore(row, currentAtIdx || null)
+    }
+
+    upsertPersistentMarker({
       id,
       lat: item.latitude,
       lng: item.longitude,
       active,
+      route,
     })
-    renderedMarkers.push(entry)
+  })
 
-    row.addEventListener('click', () => openVehicleOverview(id, { pan: true }))
-
-    const setHover = on => {
-      entry.el.classList.toggle('is-hover', on)
-      entry.el.style.zIndex = on || active ? '25' : '10'
-    }
-    row.addEventListener('mouseenter', () => setHover(true))
-    row.addEventListener('focus', () => setHover(true))
-    row.addEventListener('mouseleave', () => setHover(false))
-    row.addEventListener('blur', () => setHover(false))
+  // Remove stale rows that are no longer in the filtered list
+  for (const staleRow of existingRowsById.values()) {
+    staleRow.remove()
   }
 
-  // Unified search: if user entered an integer ID not in the nearby list, offer direct fleet lookup
-  const numericQuery = /^\d+$/.test(query) ? Number(query) : null
+  // Unified search: offer direct fleet lookup for any integer ID not already in the list
+  const numericQuery = /^\d+$/.test(queryRaw) ? Number(queryRaw) : null
+  let needsIconPass = false
   if (numericQuery && numericQuery > 0 && !renderedIds.has(numericQuery)) {
     const lookupBtn = document.createElement('button')
     lookupBtn.type = 'button'
@@ -651,82 +1678,157 @@ function renderFleet({ fit = false, updateCircle = false } = {}) {
     `
     lookupBtn.addEventListener('click', () => openVehicleOverview(numericQuery, { pan: true }))
     rowsEl.append(lookupBtn)
+    needsIconPass = true
   } else if (!filtered.length) {
-    const emptyMsg = nearbyItems.length
-      ? 'По запросу совпадений в радиусе нет.'
+    const emptyEl = document.createElement('p')
+    emptyEl.className = 'empty-list'
+    emptyEl.textContent = nearbyItems.length
+      ? 'По выбранным фильтрам совпадений в радиусе нет.'
       : 'В выбранном радиусе нет машин со свежим сигналом. Увеличьте радиус или сдвиньте карту.'
-    rowsEl.innerHTML = `<p class="empty-list">${emptyMsg}</p>`
+    rowsEl.append(emptyEl)
   }
 
-  // Keep pin visible if an open detail card has coordinates outside the current radius
+  // Keep pin visible if an open detail card has coordinates outside current radius/filter
   if (
     selectedOverview &&
     selectedOverview.vehicle &&
     selectedOverview.position &&
-    !renderedIds.has(selectedOverview.vehicle.id)
+    !visibleMarkerIds.has(selectedOverview.vehicle.id)
   ) {
     const p = selectedOverview.position
     if (Math.abs(p.latitude) <= 85) {
-      renderedMarkers.push(
-        createBusMarker({
-          id: p.vehicle_id,
-          lat: p.latitude,
-          lng: p.longitude,
-          active: true,
-        })
-      )
+      visibleMarkerIds.add(p.vehicle_id)
+      upsertPersistentMarker({
+        id: p.vehicle_id,
+        lat: p.latitude,
+        lng: p.longitude,
+        active: true,
+        route: getRouteForVehicle(p.vehicle_id),
+      })
     }
   }
 
-  renderIcons()
+  pruneMarkers(visibleMarkerIds)
+
+  if (needsIconPass) {
+    renderIcons()
+  }
+
+  rowsEl.scrollTop = scrollTop
   spreadOverlappingPins()
+  updateOpenDetailLive()
 }
 
 function refreshRelativeAges() {
   for (const el of rowsEl.querySelectorAll('.age-cell[data-ts]')) {
     const age = getAgeInfo(el.dataset.ts)
+    el.classList.toggle('warn', age.warn && !age.old)
     el.classList.toggle('old', age.old)
-    el.innerHTML = `${age.old ? CLOCK_ICON : ''}${esc(age.text)}`
+    el.innerHTML = `${age.warn ? INLINE_CLOCK_SVG : ''}${esc(age.text)}`
+    const row = el.closest('.row')
+    if (row) {
+      row.classList.toggle('is-stale-warn', age.warn)
+    }
   }
   const cardAgeEl = vehicleDetailEl.querySelector('[data-card-ts]')
   if (cardAgeEl) {
     const age = getAgeInfo(cardAgeEl.dataset.cardTs)
     cardAgeEl.textContent = age.text
   }
-  renderIcons()
 }
 
 setInterval(refreshRelativeAges, 10_000)
 
-async function loadNearby({ fit = false, updateCircle = false } = {}) {
+async function loadNearby({ fit = false, updateCircle = false, silent = false } = {}) {
+  if (silent && isLivePollInFlight) return
+  if (silent) isLivePollInFlight = true
+
   const seq = ++nearbySeq
-  const radiusKm = Number(radiusEl.value) || 1
+  const radiusKm = Number(radiusEl.value) || 2
   const params = new URLSearchParams({
     latitude: searchCenter.lat.toFixed(6),
     longitude: searchCenter.lng.toFixed(6),
     radius_km: String(radiusKm),
   })
 
-  hideBanner(fleetErrorEl)
+  if (!silent) {
+    hideBanner(fleetErrorEl)
+  }
   const refreshBtn = $('#fleet-refresh')
-  refreshBtn.disabled = true
+  if (!silent) {
+    refreshBtn.disabled = true
+  }
 
   const res = await apiFetch(`/vehicles/nearby?${params.toString()}`)
-  refreshBtn.disabled = false
+
+  if (silent) isLivePollInFlight = false
+  if (!silent) refreshBtn.disabled = false
 
   if (seq !== nearbySeq) return
 
   if (!res.ok) {
-    nearbyItems = []
-    showBanner(fleetErrorEl, 'error', formatErrorHtml(res))
-    renderFleet({ fit, updateCircle })
+    if (!silent) {
+      nearbyItems = []
+      showBanner(fleetErrorEl, 'error', formatErrorHtml(res))
+      renderFleet({ fit, updateCircle })
+    }
     return
   }
 
+  hideBanner(fleetErrorEl)
   nearbyItems = Array.isArray(res.data) ? res.data : []
   renderFleet({ fit, updateCircle })
 }
 
+/* =========================
+   Live Auto-Refresh Control
+   ========================= */
+function syncLiveButtonUI() {
+  liveToggleEl.setAttribute('aria-pressed', String(liveEnabled))
+  liveToggleLabelEl.textContent = liveEnabled ? 'Live' : 'Пауза'
+  liveToggleEl.title = liveEnabled
+    ? 'Автообновление каждые 3 сек — нажмите для паузы'
+    : 'Автообновление на паузе — нажмите для возобновления'
+}
+
+liveToggleEl.addEventListener('click', () => {
+  liveEnabled = !liveEnabled
+  syncLiveButtonUI()
+  addShiftLog(
+    liveEnabled ? 'Live-мониторинг возобновлён (3 сек)' : 'Live-мониторинг поставлен на паузу',
+    { tone: 'info' }
+  )
+  if (liveEnabled && activeTabId === 'tab-fleet') {
+    loadNearby({ fit: false, silent: true })
+  }
+})
+
+setInterval(() => {
+  if (
+    !liveEnabled ||
+    isBooting ||
+    activeTabId !== 'tab-fleet' ||
+    document.visibilityState !== 'visible'
+  ) {
+    return
+  }
+  loadNearby({ fit: false, silent: true })
+}, LIVE_POLL_MS)
+
+document.addEventListener('visibilitychange', () => {
+  if (
+    document.visibilityState === 'visible' &&
+    liveEnabled &&
+    activeTabId === 'tab-fleet' &&
+    !isBooting
+  ) {
+    loadNearby({ fit: false, silent: true })
+  }
+})
+
+/* =========================
+   Vehicle Detail View
+   ========================= */
 function renderDetailChrome() {
   return `
     <div class="sheet-grabber" aria-hidden="true"></div>
@@ -747,7 +1849,196 @@ function bindDetailClose() {
   $('#detail-close')?.addEventListener('click', closeVehicleDetail)
 }
 
-async function openVehicleOverview(vehicleId, { pan = false } = {}) {
+function renderVehicleDetailCard(overview) {
+  const v = overview.vehicle
+  const p = overview.position
+  const route = getRouteForVehicle(v.id)
+  const tel = vehicleTelemetry.get(v.id)
+  const admissionWarn = getAdmissionWarning(v.admitted_until)
+
+  const activePill = v.active
+    ? '<span class="pill ok">Активен</span>'
+    : '<span class="pill muted">Снят с линии</span>'
+
+  const routeBannerHtml = route
+    ? `
+      <div class="detail-route-card">
+        <span class="detail-route-badge" style="--route-color:${esc(route.color)}">${esc(getRouteShortLabel(route))}</span>
+        <div class="detail-route-info">
+          <span class="detail-route-title">${esc(getRouteFullTitle(route))}</span>
+          ${route.subtitle ? `<span class="detail-route-sub">${esc(route.subtitle)}</span>` : ''}
+        </div>
+      </div>
+    `
+    : ''
+
+  let positionHtml = ''
+  if (p) {
+    const age = getAgeInfo(p.generated_at)
+    const canFocus = Math.abs(p.latitude) <= 85
+    const speedStatus = formatTelemetrySpeedStatus(tel)
+    const nearest = route ? findNearestStop(route, p.latitude, p.longitude) : null
+
+    positionHtml = `
+      <div class="pos-block">
+        <div class="pos-top">
+          <div class="pos-line">
+            ${PIN_ICON}
+            <span class="mono" data-live-coords>${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}</span>
+          </div>
+          ${
+            canFocus
+              ? `<button id="card-focus-map" type="button" class="btn-ghost btn-sm">${CROSSHAIR_ICON}<span>На карте</span></button>`
+              : ''
+          }
+        </div>
+        <div class="pos-telemetry">
+          <div class="telemetry-row">
+            ${GAUGE_ICON}
+            <span class="telemetry-speed" data-live-speed>${esc(speedStatus)}</span>
+          </div>
+          ${
+            nearest
+              ? `
+            <div class="telemetry-row">
+              ${SIGNPOST_ICON}
+              <span data-live-stop>${esc(nearest.stop.name)} <span class="telemetry-stop-dist">· ${esc(formatMeters(nearest.distanceM))}</span></span>
+            </div>
+          `
+              : ''
+          }
+        </div>
+        <div class="pos-meta">
+          Сигнал: <span data-live-ts-abs>${esc(formatTimestamp(p.generated_at))}</span> (<span data-card-ts="${esc(p.generated_at)}">${esc(age.text)}</span>)<span class="inspector-only"> · ревизия #<span data-live-rev>${esc(p.revision)}</span></span>
+        </div>
+      </div>
+    `
+  } else {
+    positionHtml = `
+      <div class="pos-block missing" data-position="null">
+        <div class="pos-line">
+          ${CLOCK_ICON}
+          <span>Нет свежей геопозиции <code class="inspector-only">position = null</code></span>
+        </div>
+        <div class="pos-meta">Сигнал отсутствует или старше 5 минут — машина не отображается на карте.</div>
+      </div>
+    `
+  }
+
+  const admissionWarnHtml = admissionWarn
+    ? `<div class="spec-warn-badge"><span class="pill ${esc(admissionWarn.tone)}"><i data-lucide="alert-triangle" aria-hidden="true"></i>${esc(admissionWarn.text)}</span></div>`
+    : ''
+
+  vehicleDetailEl.innerHTML = `
+    ${renderDetailChrome()}
+    <div class="detail-head">
+      <span class="detail-sub">${esc(transportKindLabel(v.transport_kind))} · №${esc(v.id)}</span>
+      ${activePill}
+    </div>
+    <h2 class="detail-plate">${esc(v.registration_no)}</h2>
+    ${routeBannerHtml}
+    ${positionHtml}
+    <div class="spec-grid">
+      <div class="spec-tile">Вместимость<b>${esc(v.capacity)} мест</b></div>
+      <div class="spec-tile ${admissionWarn ? 'is-warn' : ''}">
+        Допуск до
+        <b>${esc(formatDate(v.admitted_until))}</b>
+        ${admissionWarnHtml}
+      </div>
+    </div>
+    <div class="detail-actions">
+      <button id="detail-to-schedule" type="button" class="detail-link-btn">
+        <span><i data-lucide="calendar-clock" aria-hidden="true"></i>Расписание и выпуск нарядов</span>
+        <i data-lucide="chevron-right" aria-hidden="true"></i>
+      </button>
+      <button id="detail-to-inspection" type="button" class="detail-link-btn">
+        <span><i data-lucide="wrench" aria-hidden="true"></i>Записать осмотр оборудования</span>
+        <i data-lucide="chevron-right" aria-hidden="true"></i>
+      </button>
+    </div>
+  `
+  bindDetailClose()
+
+  $('#card-focus-map')?.addEventListener('click', () => {
+    const pos = selectedOverview?.position
+    if (!pos) return
+    map.easeTo({
+      center: [pos.longitude, pos.latitude],
+      zoom: Math.max(map.getZoom(), 16),
+      duration: prefersReducedMotion ? 0 : 450,
+    })
+  })
+
+  $('#detail-to-schedule')?.addEventListener('click', () => {
+    activateTab('tab-schedule', { focus: true })
+  })
+
+  $('#detail-to-inspection')?.addEventListener('click', () => {
+    activateTab('tab-inspections', { focus: true })
+    $('#insp-device-id')?.focus()
+  })
+
+  renderIcons()
+}
+
+function updateOpenDetailLive() {
+  if (selectedVehicleId === null || !selectedOverview) return
+  const liveItem = nearbyItems.find(item => item.vehicle_id === selectedVehicleId)
+  if (!liveItem) return
+
+  const hadPos = Boolean(selectedOverview.position)
+  selectedOverview.position = {
+    ...(selectedOverview.position || {}),
+    vehicle_id: liveItem.vehicle_id,
+    latitude: liveItem.latitude,
+    longitude: liveItem.longitude,
+    generated_at: liveItem.generated_at,
+    revision: liveItem.revision,
+  }
+
+  // If card previously showed "missing position" and vehicle came online, rebuild card cleanly
+  if (!hadPos) {
+    renderVehicleDetailCard(selectedOverview)
+    return
+  }
+
+  const coordsEl = vehicleDetailEl.querySelector('[data-live-coords]')
+  if (coordsEl) {
+    coordsEl.textContent = `${liveItem.latitude.toFixed(5)}, ${liveItem.longitude.toFixed(5)}`
+  }
+
+  const speedEl = vehicleDetailEl.querySelector('[data-live-speed]')
+  if (speedEl) {
+    speedEl.textContent = formatTelemetrySpeedStatus(vehicleTelemetry.get(selectedVehicleId))
+  }
+
+  const stopEl = vehicleDetailEl.querySelector('[data-live-stop]')
+  const route = getRouteForVehicle(selectedVehicleId)
+  if (stopEl && route) {
+    const nearest = findNearestStop(route, liveItem.latitude, liveItem.longitude)
+    if (nearest) {
+      stopEl.innerHTML = `${esc(nearest.stop.name)} <span class="telemetry-stop-dist">· ${esc(formatMeters(nearest.distanceM))}</span>`
+    }
+  }
+
+  const absEl = vehicleDetailEl.querySelector('[data-live-ts-abs]')
+  if (absEl) {
+    absEl.textContent = formatTimestamp(liveItem.generated_at)
+  }
+
+  const cardAgeEl = vehicleDetailEl.querySelector('[data-card-ts]')
+  if (cardAgeEl) {
+    cardAgeEl.dataset.cardTs = liveItem.generated_at
+    cardAgeEl.textContent = getAgeInfo(liveItem.generated_at).text
+  }
+
+  const revEl = vehicleDetailEl.querySelector('[data-live-rev]')
+  if (revEl) {
+    revEl.textContent = String(liveItem.revision ?? '')
+  }
+}
+
+async function openVehicleOverview(vehicleId, { pan = false, silentLog = false } = {}) {
   const id = Number(vehicleId)
   if (!Number.isInteger(id) || id <= 0) return
 
@@ -755,12 +2046,19 @@ async function openVehicleOverview(vehicleId, { pan = false } = {}) {
   selectedVehicleId = id
   selectedOverview = null
   syncSidebarLayout()
+  syncUrlState()
+  updateActiveRouteLayers()
+
+  if (!silentLog) {
+    addShiftLog(`Открыта машина №${id}`, { tone: 'info' })
+  }
 
   vehicleDetailEl.innerHTML = `
     ${renderDetailChrome()}
     <div class="detail-sub">Загрузка карточки машины №${esc(id)}…</div>
   `
   bindDetailClose()
+  renderIcons()
   renderFleet({ fit: false })
 
   const res = await apiFetch(`/vehicles/${encodeURIComponent(id)}/overview`)
@@ -785,97 +2083,21 @@ async function openVehicleOverview(vehicleId, { pan = false } = {}) {
 
   const overview = res.data
   selectedOverview = overview
-  const v = overview.vehicle
   const p = overview.position
 
-  const activePill = v.active
-    ? '<span class="pill ok">Активен</span>'
-    : '<span class="pill muted">Снят с линии</span>'
-
-  let positionHtml = ''
   if (p) {
-    const age = getAgeInfo(p.generated_at)
-    const canFocus = Math.abs(p.latitude) <= 85
-    positionHtml = `
-      <div class="pos-block">
-        <div class="pos-top">
-          <div class="pos-line">
-            ${PIN_ICON}
-            <span class="mono">${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}</span>
-          </div>
-          ${
-            canFocus
-              ? `<button id="card-focus-map" type="button" class="btn-ghost btn-sm">${CROSSHAIR_ICON}<span>На карте</span></button>`
-              : ''
-          }
-        </div>
-        <div class="pos-meta">
-          Сигнал: ${esc(formatTimestamp(p.generated_at))} (<span data-card-ts="${esc(p.generated_at)}">${esc(age.text)}</span>)<span class="inspector-only"> · ревизия #${esc(p.revision)}</span>
-        </div>
-      </div>
-    `
-    if (pan && canFocus) {
+    updateTelemetryFromPoint(p.vehicle_id, p)
+    if (pan && Math.abs(p.latitude) <= 85) {
       map.easeTo({
         center: [p.longitude, p.latitude],
         zoom: Math.max(map.getZoom(), 15.2),
         duration: prefersReducedMotion ? 0 : 420,
       })
     }
-  } else {
-    positionHtml = `
-      <div class="pos-block missing" data-position="null">
-        <div class="pos-line">
-          ${CLOCK_ICON}
-          <span>Нет свежей геопозиции <code class="inspector-only">position = null</code></span>
-        </div>
-        <div class="pos-meta">Сигнал отсутствует или старше 5 минут — машина не отображается на карте.</div>
-      </div>
-    `
   }
 
-  vehicleDetailEl.innerHTML = `
-    ${renderDetailChrome()}
-    <div class="detail-head">
-      <span class="detail-sub">${esc(transportKindLabel(v.transport_kind))} · №${esc(v.id)}</span>
-      ${activePill}
-    </div>
-    <h2 class="detail-plate">${esc(v.registration_no)}</h2>
-    ${positionHtml}
-    <div class="spec-grid">
-      <div class="spec-tile">Вместимость<b>${esc(v.capacity)} мест</b></div>
-      <div class="spec-tile">Допуск до<b>${esc(formatDate(v.admitted_until))}</b></div>
-    </div>
-    <div class="detail-actions">
-      <button id="detail-to-schedule" type="button" class="detail-link-btn">
-        <span><i data-lucide="calendar-clock" aria-hidden="true"></i>Расписание и выпуск нарядов</span>
-        <i data-lucide="chevron-right" aria-hidden="true"></i>
-      </button>
-      <button id="detail-to-inspection" type="button" class="detail-link-btn">
-        <span><i data-lucide="wrench" aria-hidden="true"></i>Записать осмотр оборудования</span>
-        <i data-lucide="chevron-right" aria-hidden="true"></i>
-      </button>
-    </div>
-  `
-  bindDetailClose()
-
-  $('#card-focus-map')?.addEventListener('click', () => {
-    if (!p) return
-    map.easeTo({
-      center: [p.longitude, p.latitude],
-      zoom: Math.max(map.getZoom(), 16),
-      duration: prefersReducedMotion ? 0 : 450,
-    })
-  })
-
-  $('#detail-to-schedule')?.addEventListener('click', () => {
-    activateTab('tab-schedule', { focus: true })
-  })
-
-  $('#detail-to-inspection')?.addEventListener('click', () => {
-    activateTab('tab-inspections', { focus: true })
-    $('#insp-device-id')?.focus()
-  })
-
+  renderVehicleDetailCard(overview)
+  updateActiveRouteLayers()
   renderFleet({ fit: false })
 }
 
@@ -884,7 +2106,9 @@ function closeVehicleDetail() {
   selectedVehicleId = null
   selectedOverview = null
   syncSidebarLayout()
+  syncUrlState()
   vehicleDetailEl.innerHTML = ''
+  updateActiveRouteLayers()
   renderFleet({ fit: false })
   if (prevId !== null) {
     rowsEl.querySelector(`[data-id="${prevId}"]`)?.focus()
@@ -904,7 +2128,10 @@ $('#here').addEventListener('click', () => {
   moveCenter({ lat: c.lat, lng: c.lng })
 })
 $('#fleet-refresh').addEventListener('click', () => loadNearby({ fit: false }))
-radiusEl.addEventListener('change', () => loadNearby({ fit: true, updateCircle: true }))
+radiusEl.addEventListener('change', () => {
+  syncUrlState()
+  loadNearby({ fit: true, updateCircle: true })
+})
 searchEl.addEventListener('input', () => renderFleet({ fit: false }))
 
 $('#fleet-search-form').addEventListener('submit', e => {
@@ -947,10 +2174,12 @@ map.on('zoom', spreadOverlappingPins)
 map.on('pitch', spreadOverlappingPins)
 map.on('rotate', () => {
   syncCompassUI()
+  updateAllMarkerHeadings()
   spreadOverlappingPins()
 })
 map.on('moveend', () => {
   syncCompassUI()
+  updateAllMarkerHeadings()
   spreadOverlappingPins()
   const c = map.getCenter()
   const dist = haversineMeters({ lat: c.lat, lng: c.lng }, searchCenter)
@@ -969,6 +2198,7 @@ map.on('error', e => {
 
 map.on('style.load', () => {
   ensureSearchAreaLayers()
+  ensureRouteLayers()
   sync3DLayerVisibility()
   spreadOverlappingPins()
 })
@@ -999,13 +2229,19 @@ rowsEl.addEventListener('keydown', e => {
 })
 
 document.addEventListener('keydown', e => {
-  if (
-    e.key === 'Escape' &&
-    activeTabId === 'tab-fleet' &&
-    selectedVehicleId !== null &&
-    e.target !== searchEl
-  ) {
-    closeVehicleDetail()
+  if (e.key === 'Escape') {
+    if (!shiftLogPopoverEl.hidden) {
+      setShiftLogOpen(false)
+      shiftLogToggleEl.focus()
+      return
+    }
+    if (
+      activeTabId === 'tab-fleet' &&
+      selectedVehicleId !== null &&
+      e.target !== searchEl
+    ) {
+      closeVehicleDetail()
+    }
   }
 })
 
@@ -1260,6 +2496,12 @@ releaseFormEl.addEventListener('submit', async e => {
             ? 'У выбранного сотрудника нет прав диспетчера.'
             : res.error
     showBanner(releaseResultEl, 'error', formatErrorHtml(res, friendly))
+    showToast({
+      title: `Не удалось выпустить наряд #${dutyIdRaw}`,
+      detail: friendly,
+      tone: 'error',
+    })
+    addShiftLog(`Ошибка выпуска наряда #${dutyIdRaw}`, { tone: 'error' })
     return
   }
 
@@ -1268,6 +2510,12 @@ releaseFormEl.addEventListener('submit', async e => {
     'success',
     `<span><code class="inspector-only">HTTP ${res.status} · ${esc(res.data.status)}</code> Наряд #${esc(res.data.duty_id)} выпущен на линию.</span>`
   )
+  showToast({
+    title: `Выпущен наряд #${res.data.duty_id}`,
+    detail: 'Наряд переведён в работу — можно обновить сводку',
+    tone: 'success',
+  })
+  addShiftLog(`Выпущен наряд #${res.data.duty_id}`, { tone: 'success' })
 
   scheduleStaleTextEl.innerHTML = `Наряд #${esc(res.data.duty_id)} переведён на линию — обновите сводку расписания<span class="inspector-only"> (X-Cache перейдёт в MISS)</span>.`
   scheduleStaleHintEl.hidden = false
@@ -1444,26 +2692,86 @@ inspFormEl.addEventListener('submit', async e => {
 
   if (!res.ok) {
     showBanner(inspResultEl, 'error', formatErrorHtml(res))
+    showToast({
+      title: `Ошибка осмотра прибора №${deviceIdRaw}`,
+      detail: res.error,
+      tone: 'error',
+    })
+    addShiftLog(`Ошибка осмотра прибора №${deviceIdRaw}`, { tone: 'error' })
     return
   }
+
+  const outcomeSummary =
+    outcome === 'pass'
+      ? 'Исправно'
+      : symptomIds.includes('000000000000000000000002')
+        ? 'Нет ответа'
+        : 'Неисправность'
 
   showBanner(
     inspResultEl,
     'success',
     `<span><code class="inspector-only">HTTP ${res.status} · id = ${esc(res.data.id)}</code> Осмотр прибора №${esc(deviceIdRaw)} сохранён.</span>`
   )
+  showToast({
+    title: `Осмотр прибора №${deviceIdRaw} сохранён`,
+    detail: outcomeSummary,
+    tone: 'success',
+  })
+  addShiftLog(`Осмотр прибора №${deviceIdRaw} — ${outcomeSummary}`, { tone: 'success' })
 
   loadSymptoms()
 })
 
 /* =========================
-   Initial Boot
+   Initial Boot & URL Restoration
    ========================= */
+function restoreInitialUrlState() {
+  const params = new URLSearchParams(window.location.search)
+
+  const inspParam = params.get('inspector')
+  if (inspParam === '1' || inspParam === 'true') {
+    setInspectorMode(true)
+  }
+
+  const radiusParam = params.get('radius')
+  if (radiusParam && Array.from(radiusEl.options).some(opt => opt.value === radiusParam)) {
+    radiusEl.value = radiusParam
+  }
+
+  const routeParam = params.get('route')
+  if (routeParam) {
+    selectedRouteId = routeParam
+  }
+
+  const tabParam = params.get('tab')
+  const initialTabId = PARAM_TO_TAB[tabParam] || 'tab-fleet'
+
+  const vehicleParam = params.get('vehicle')
+  const parsedVehicle = vehicleParam && /^\d+$/.test(vehicleParam) ? Number(vehicleParam) : null
+  const initialVehicleId = parsedVehicle && parsedVehicle > 0 ? parsedVehicle : null
+
+  return { initialTabId, initialVehicleId }
+}
+
+loadShiftLogFromSession()
+renderShiftLog()
 renderIcons()
 sync3DButtonUI()
+syncLiveButtonUI()
 syncCompassUI()
-syncSidebarLayout()
 syncInspCustomFieldsVisibility()
 updateCenterLabel()
-applyVectorStyle({ fitInitial: true })
+
+const { initialTabId, initialVehicleId } = restoreInitialUrlState()
+syncSidebarLayout()
+
+isBooting = false
+activateTab(initialTabId)
+applyVectorStyle({ fitInitial: !initialVehicleId })
+loadRoutesDataset()
 loadNearby({ fit: false, updateCircle: true })
+
+if (initialVehicleId !== null) {
+  openVehicleOverview(initialVehicleId, { pan: true, silentLog: true })
+}

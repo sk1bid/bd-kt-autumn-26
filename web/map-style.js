@@ -334,3 +334,57 @@ export function haversineMeters(a, b) {
     Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)))
 }
+
+export function computeBearingDeg(a, b) {
+  const toRad = deg => (deg * Math.PI) / 180
+  const toDeg = rad => (rad * 180) / Math.PI
+  const lat1 = toRad(a.lat)
+  const lat2 = toRad(b.lat)
+  const dLng = toRad(b.lng - a.lng)
+  const y = Math.sin(dLng) * Math.cos(lat2)
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng)
+  return (toDeg(Math.atan2(y, x)) + 360) % 360
+}
+
+export function findNearestStop(route, lat, lng) {
+  if (!route?.stops?.length || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return null
+  }
+  const pos = { lat, lng }
+  let best = null
+  let bestDist = Infinity
+  for (const stop of route.stops) {
+    const d = haversineMeters(pos, { lat: stop.lat, lng: stop.lng })
+    if (d < bestDist) {
+      bestDist = d
+      best = stop
+    }
+  }
+  return best ? { stop: best, distanceM: Math.round(bestDist) } : null
+}
+
+export function estimateRouteHeadingDeg(route, lat, lng) {
+  const coords = route?.coordinates
+  if (!Array.isArray(coords) || coords.length < 2) return null
+  let bestIdx = 0
+  let bestDistSq = Infinity
+  for (let i = 0; i < coords.length; i++) {
+    const dx = coords[i][0] - lng
+    const dy = coords[i][1] - lat
+    const dSq = dx * dx + dy * dy
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq
+      bestIdx = i
+    }
+  }
+  const nextIdx = (bestIdx + 1) % coords.length
+  const a = { lat: coords[bestIdx][1], lng: coords[bestIdx][0] }
+  const b = { lat: coords[nextIdx][1], lng: coords[nextIdx][0] }
+  if (Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lng - b.lng) < 1e-7) {
+    return null
+  }
+  return computeBearingDeg(a, b)
+}
+

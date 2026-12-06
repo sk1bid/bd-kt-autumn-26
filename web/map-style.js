@@ -20,7 +20,7 @@ export function createFallbackStyle(isDark = false) {
         id: 'background',
         type: 'background',
         paint: {
-          'background-color': isDark ? '#121820' : '#eef1f5',
+          'background-color': isDark ? '#161a21' : '#f4f5f4',
         },
       },
     ],
@@ -37,6 +37,23 @@ function usesMultilingualName(textField) {
   )
 }
 
+function isRoadLineLayer(layer) {
+  const id = layer.id || ''
+  if (id.includes('rail') || id.includes('boundary') || id.includes('water') || id.includes('aeroway')) {
+    return false
+  }
+  if (layer['source-layer'] === 'transportation') {
+    return true
+  }
+  return /motorway|trunk|primary|secondary|tertiary|minor|street|road|highway|bridge|tunnel|link|service|track|path|pedestrian/.test(
+    id
+  )
+}
+
+function isMinorRoadId(id) {
+  return /minor|service|track|path|pedestrian/.test(id)
+}
+
 export function tuneLibertyStyle(style, isDark = false) {
   const layers = []
   let hasHousenumberLayer = false
@@ -49,60 +66,125 @@ export function tuneLibertyStyle(style, isDark = false) {
       hasHousenumberLayer = true
     }
 
-    // Muted Apple Maps / 2GIS emphasis palette (light & dark)
+    // Background / Land base — Yandex Maps clean neutral light or crisp dark slate
     if (id === 'background' && layer.paint) {
-      layer.paint['background-color'] = isDark ? '#121820' : '#f3f2ee'
+      layer.paint['background-color'] = isDark ? '#161a21' : '#f4f5f4'
     }
 
-    if (isDark && layer.type === 'fill') {
-      if (layer.paint?.['fill-pattern']) {
-        delete layer.paint['fill-pattern']
-        layer.paint['fill-color'] = '#16202a'
-        layer.paint['fill-opacity'] = 0.65
-      }
-      if (id.includes('water')) {
-        layer.paint = { ...layer.paint, 'fill-color': '#122436' }
-      } else if (id.includes('park') || id.includes('grass') || id.includes('wood') || id.includes('landcover')) {
-        layer.paint = { ...layer.paint, 'fill-color': '#16241f', 'fill-opacity': 0.85 }
-      } else if (id.includes('landuse') || id.includes('residential') || id.includes('industrial')) {
-        layer.paint = { ...layer.paint, 'fill-color': '#171e28', 'fill-opacity': 0.65 }
+    // Fill layers (parks, water, landuse, road area)
+    if (layer.type === 'fill') {
+      if (isDark) {
+        if (layer.paint?.['fill-pattern']) {
+          delete layer.paint['fill-pattern']
+          layer.paint['fill-color'] = '#19212c'
+          layer.paint['fill-opacity'] = 0.6
+        }
+        if (id.includes('water')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#14263a' }
+        } else if (
+          id.includes('park') ||
+          id.includes('grass') ||
+          id.includes('wood') ||
+          id.includes('pitch') ||
+          id.includes('track') ||
+          id.includes('cemetery')
+        ) {
+          layer.paint = { ...layer.paint, 'fill-color': '#1b2b22', 'fill-opacity': 0.85 }
+        } else if (id.includes('road_area')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#232934', 'fill-opacity': 1 }
+        } else if (id.includes('landuse') || id.includes('landcover') || id.includes('aeroway')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#191f28', 'fill-opacity': 0.65 }
+        }
+      } else {
+        // Light Yandex Maps palette — zero warm beige/yellow landuse
+        if (id.includes('water')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#aad8ff' }
+        } else if (id === 'park' || id.includes('grass')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#d4efc2', 'fill-opacity': 0.92 }
+        } else if (id.includes('wood')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#c9eab6', 'fill-opacity': 0.82 }
+        } else if (id.includes('pitch') || id.includes('track')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#d8f0c8', 'fill-opacity': 0.9 }
+        } else if (id.includes('cemetery')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#d8ead0', 'fill-opacity': 0.82 }
+        } else if (id.includes('residential')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#eff1f2', 'fill-opacity': 0.6 }
+        } else if (id.includes('school')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#edf0f3', 'fill-opacity': 0.78 }
+        } else if (id.includes('hospital')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#f6eef0', 'fill-opacity': 0.8 }
+        } else if (id.includes('sand')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#eeece6', 'fill-opacity': 0.7 }
+        } else if (id.includes('aeroway')) {
+          layer.paint = { ...layer.paint, 'fill-color': '#e9ecf0' }
+        } else if (id.includes('road_area')) {
+          if (layer.paint?.['fill-pattern']) delete layer.paint['fill-pattern']
+          layer.paint = { ...layer.paint, 'fill-color': '#ffffff', 'fill-opacity': 1 }
+        }
       }
     }
 
-    if (isDark && layer.type === 'line') {
+    // Line layers (roads, casings, bridges, tunnels, rail, water)
+    if (layer.type === 'line') {
       if (id.includes('water')) {
-        layer.paint = { ...layer.paint, 'line-color': '#162b40' }
-      } else if (id.includes('casing')) {
-        layer.paint = { ...layer.paint, 'line-color': '#10161e' }
-      } else if (id.includes('motorway') || id.includes('trunk') || id.includes('primary')) {
-        layer.paint = { ...layer.paint, 'line-color': '#313f52' }
-      } else if (id.includes('secondary') || id.includes('tertiary') || id.includes('road') || id.includes('street') || id.includes('highway')) {
-        layer.paint = { ...layer.paint, 'line-color': '#232e3d' }
+        layer.paint = {
+          ...layer.paint,
+          'line-color': isDark ? '#14263a' : '#aad8ff',
+        }
       } else if (id.includes('rail')) {
-        layer.paint = { ...layer.paint, 'line-color': '#2c394b' }
+        layer.paint = {
+          ...layer.paint,
+          'line-color': isDark ? '#323c4d' : '#c4cbd6',
+        }
+      } else if (isRoadLineLayer(layer)) {
+        const isCasing = id.includes('casing')
+        const isMinor = isMinorRoadId(id)
+        if (isDark) {
+          if (isCasing) {
+            layer.paint = { ...layer.paint, 'line-color': '#11161f' }
+          } else if (isMinor) {
+            layer.paint = { ...layer.paint, 'line-color': '#1f2530' }
+          } else {
+            layer.paint = { ...layer.paint, 'line-color': '#272f3d' }
+          }
+        } else {
+          // Pure Yandex Maps white roads + cool gray casings — ZERO yellow/orange!
+          if (isCasing) {
+            layer.paint = {
+              ...layer.paint,
+              'line-color': isMinor ? '#dce1e8' : '#cfd5de',
+            }
+          } else if (isMinor) {
+            layer.paint = { ...layer.paint, 'line-color': '#f8f9fb' }
+          } else {
+            layer.paint = { ...layer.paint, 'line-color': '#ffffff' }
+          }
+        }
       }
     }
 
+    // 2D Buildings
     if (id === 'building') {
       delete layer.maxzoom
       layer.minzoom = 13
       layer.paint = {
         ...layer.paint,
-        'fill-color': isDark ? '#1b232e' : '#e8e5de',
+        'fill-color': isDark ? '#1e2430' : '#e6e8ec',
         'fill-outline-color': isDark
-          ? 'rgba(56, 70, 88, 0.55)'
+          ? 'rgba(52, 64, 82, 0.58)'
           : [
               'interpolate',
               ['linear'],
               ['zoom'],
               13,
-              'rgba(186, 179, 166, 0.35)',
+              'rgba(196, 203, 214, 0.55)',
               15,
-              '#d2ccc1',
+              '#d4d8e0',
             ],
       }
     }
 
+    // 3D Extruded Buildings — clean light gray ramp like Yandex Maps 3D
     if (id === 'building-3d') {
       layer.minzoom = 13.2
       layer.paint = {
@@ -113,26 +195,26 @@ export function tuneLibertyStyle(style, isDark = false) {
               ['linear'],
               ['coalesce', ['get', 'render_height'], 10],
               0,
-              '#1c2531',
+              '#1e2532',
               18,
-              '#222d3c',
+              '#232b3a',
               45,
-              '#283546',
+              '#293345',
               85,
-              '#304054',
+              '#303c50',
             ]
           : [
               'interpolate',
               ['linear'],
               ['coalesce', ['get', 'render_height'], 10],
               0,
-              '#edeae3',
+              '#eceef2',
               16,
-              '#e5e1d8',
+              '#e6e9ef',
               40,
-              '#dbd6cc',
+              '#dfe3eb',
               85,
-              '#cfc9bd',
+              '#d8dde6',
             ],
         'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
         'fill-extrusion-height': [
@@ -159,52 +241,54 @@ export function tuneLibertyStyle(style, isDark = false) {
       }
     }
 
+    // Symbol layers (Russian names, clean muted POIs, crisp street names)
     if (layer.type === 'symbol') {
       if (layer.layout?.['text-field'] && usesMultilingualName(layer.layout['text-field'])) {
         layer.layout['text-field'] = RU_TEXT_FIELD
       }
 
-      // Silence competing blue bus-stop icons from OSM so live fleet pins stand out unmistakably
       if (id === 'poi_transit') {
         if (layer.layout) {
           delete layer.layout['icon-image']
-          layer.layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 14, 10, 17, 11.5]
+          layer.layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 14.5, 10, 17, 11.5]
         }
-        layer.minzoom = Math.max(layer.minzoom || 14, 14.5)
+        layer.minzoom = Math.max(layer.minzoom || 14.5, 14.8)
         layer.paint = {
           ...layer.paint,
           'text-color': isDark ? '#7c8ea3' : '#64748b',
-          'text-opacity': 0.78,
-          'text-halo-color': isDark ? 'rgba(18, 24, 32, 0.9)' : 'rgba(255, 255, 255, 0.92)',
-          'text-halo-width': 1.2,
+          'text-opacity': 0.72,
+          'text-halo-color': isDark ? 'rgba(22, 26, 33, 0.92)' : 'rgba(255, 255, 255, 0.95)',
+          'text-halo-width': 1.3,
         }
       } else if (id.startsWith('poi_')) {
-        // Muted POI icons & text (Apple HIG: muted map emphasis)
         layer.paint = {
           ...layer.paint,
-          'icon-opacity': isDark ? 0.55 : 0.62,
-          'text-opacity': isDark ? 0.72 : 0.78,
+          'icon-opacity': isDark ? 0.52 : 0.62,
+          'text-opacity': isDark ? 0.7 : 0.76,
           ...(isDark
             ? {
                 'text-color': '#94a3b8',
-                'text-halo-color': 'rgba(18, 24, 32, 0.9)',
-                'text-halo-width': 1.2,
+                'text-halo-color': 'rgba(22, 26, 33, 0.92)',
+                'text-halo-width': 1.3,
               }
-            : {}),
+            : {
+                'text-halo-color': 'rgba(255, 255, 255, 0.94)',
+                'text-halo-width': 1.3,
+              }),
         }
-      } else if (id === 'highway-name-major' || id === 'highway-name-minor') {
+      } else if (id.startsWith('highway-name-')) {
         layer.paint = {
           ...layer.paint,
-          'text-color': isDark ? '#cbd5e1' : '#334155',
-          'text-halo-color': isDark ? 'rgba(18, 24, 32, 0.92)' : 'rgba(255, 255, 255, 0.94)',
-          'text-halo-width': 1.4,
+          'text-color': isDark ? '#cbd5e1' : '#475569',
+          'text-halo-color': isDark ? 'rgba(22, 26, 33, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+          'text-halo-width': 1.6,
         }
       } else if (isDark && layer.layout?.['text-field']) {
         layer.paint = {
           ...layer.paint,
           'text-color': '#cbd5e1',
-          'text-halo-color': 'rgba(18, 24, 32, 0.92)',
-          'text-halo-width': 1.3,
+          'text-halo-color': 'rgba(22, 26, 33, 0.94)',
+          'text-halo-width': 1.4,
         }
       }
     }
@@ -226,8 +310,8 @@ export function tuneLibertyStyle(style, isDark = false) {
           'text-padding': 4,
         },
         paint: {
-          'text-color': isDark ? '#7c8ca1' : '#78716c',
-          'text-halo-color': isDark ? 'rgba(18, 24, 32, 0.88)' : 'rgba(255, 255, 255, 0.88)',
+          'text-color': isDark ? '#7c8ca1' : '#858e9b',
+          'text-halo-color': isDark ? 'rgba(22, 26, 33, 0.9)' : 'rgba(255, 255, 255, 0.9)',
           'text-halo-width': 1.2,
           'text-opacity': ['interpolate', ['linear'], ['zoom'], 16.2, 0, 16.8, 0.85],
         },
@@ -241,7 +325,7 @@ export function tuneLibertyStyle(style, isDark = false) {
     light: {
       anchor: 'viewport',
       color: isDark ? '#9db4d0' : '#ffffff',
-      intensity: isDark ? 0.28 : 0.32,
+      intensity: isDark ? 0.26 : 0.3,
       position: [1.25, 210, 38],
     },
     layers,
@@ -365,9 +449,9 @@ export function findNearestStop(route, lat, lng) {
   return best ? { stop: best, distanceM: Math.round(bestDist) } : null
 }
 
-export function estimateRouteHeadingDeg(route, lat, lng) {
+export function findNearestCoordIndex(route, lat, lng) {
   const coords = route?.coordinates
-  if (!Array.isArray(coords) || coords.length < 2) return null
+  if (!Array.isArray(coords) || !coords.length) return -1
   let bestIdx = 0
   let bestDistSq = Infinity
   for (let i = 0; i < coords.length; i++) {
@@ -379,6 +463,51 @@ export function estimateRouteHeadingDeg(route, lat, lng) {
       bestIdx = i
     }
   }
+  return bestIdx
+}
+
+export function buildRouteCumDist(route) {
+  const coords = route?.coordinates
+  if (!Array.isArray(coords) || !coords.length) {
+    return { cumDistM: [], totalDistM: 0 }
+  }
+  const cumDistM = new Float64Array(coords.length)
+  let acc = 0
+  for (let i = 1; i < coords.length; i++) {
+    acc += haversineMeters(
+      { lat: coords[i - 1][1], lng: coords[i - 1][0] },
+      { lat: coords[i][1], lng: coords[i][0] }
+    )
+    cumDistM[i] = acc
+  }
+  const closing =
+    coords.length > 2
+      ? haversineMeters(
+          { lat: coords[coords.length - 1][1], lng: coords[coords.length - 1][0] },
+          { lat: coords[0][1], lng: coords[0][0] }
+        )
+      : 0
+  return { cumDistM, totalDistM: acc + closing }
+}
+
+export function computeForwardDistanceM(cumDistM, totalDistM, vehIdx, stopIdx) {
+  if (!cumDistM?.length || vehIdx < 0 || stopIdx < 0) return Infinity
+  const safeVeh = Math.min(cumDistM.length - 1, Math.max(0, vehIdx))
+  const safeStop = Math.min(cumDistM.length - 1, Math.max(0, stopIdx))
+  let diff = cumDistM[safeStop] - cumDistM[safeVeh]
+  if (diff < -120) {
+    diff += totalDistM
+  } else if (diff < 0) {
+    diff = 0
+  }
+  return diff
+}
+
+export function estimateRouteHeadingDeg(route, lat, lng) {
+  const coords = route?.coordinates
+  if (!Array.isArray(coords) || coords.length < 2) return null
+  const bestIdx = findNearestCoordIndex(route, lat, lng)
+  if (bestIdx < 0) return null
   const nextIdx = (bestIdx + 1) % coords.length
   const a = { lat: coords[bestIdx][1], lng: coords[bestIdx][0] }
   const b = { lat: coords[nextIdx][1], lng: coords[nextIdx][0] }
@@ -387,4 +516,3 @@ export function estimateRouteHeadingDeg(route, lat, lng) {
   }
   return computeBearingDeg(a, b)
 }
-

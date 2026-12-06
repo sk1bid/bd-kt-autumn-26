@@ -530,7 +530,8 @@ function buildPolylineMetrics(points) {
 /**
  * Builds a smooth motion path between `from` and `to`.
  * When both points project near the route polyline, traces actual route vertices
- * so vehicles curve cleanly around street corners instead of cutting diagonally through buildings.
+ * with strict monotonic forward trimming so the path never overshoots `to`
+ * and reverses 180° on the final segment.
  */
 export function buildMotionPath(
   from,
@@ -540,21 +541,40 @@ export function buildMotionPath(
   { maxDistM = TELEPORT_DIST_M, maxRouteOffsetM = 65 } = {}
 ) {
   if (!isValidCoord(from?.lat, from?.lng) || !isValidCoord(to?.lat, to?.lng)) {
-    return { mode: 'snap', points: isValidCoord(to?.lat, to?.lng) ? [to] : [], cumDistM: new Float64Array(0), totalDistM: 0 }
+    return {
+      mode: 'snap',
+      points: isValidCoord(to?.lat, to?.lng) ? [to] : [],
+      cumDistM: new Float64Array(0),
+      totalDistM: 0,
+      chordBearing: null,
+    }
   }
 
   const directDistM = haversineMeters(from, to)
+  const chordBearing = computeBearingDeg(from, to)
   if (!Number.isFinite(directDistM) || directDistM < 0.5) {
-    return { mode: 'hold', points: [to], cumDistM: new Float64Array([0]), totalDistM: 0 }
+    return {
+      mode: 'hold',
+      points: [to],
+      cumDistM: new Float64Array([0]),
+      totalDistM: 0,
+      chordBearing,
+    }
   }
 
   if (directDistM > maxDistM) {
-    return { mode: 'snap', points: [to], cumDistM: new Float64Array([0]), totalDistM: directDistM }
+    return {
+      mode: 'snap',
+      points: [to],
+      cumDistM: new Float64Array([0]),
+      totalDistM: directDistM,
+      chordBearing,
+    }
   }
 
   const coords = route?.coordinates
   if (Array.isArray(coords) && coords.length >= 2) {
-    const moveHeading = headingDeg ?? computeBearingDeg(from, to)
+    const moveHeading = headingDeg ?? chordBearing
     const fromProj = projectPointToRoute(route, from.lat, from.lng, moveHeading)
     const toProj = projectPointToRoute(route, to.lat, to.lng, moveHeading)
 
@@ -568,29 +588,88 @@ export function buildMotionPath(
       const stepsForward = (toProj.index - fromProj.index + n) % n
 
       if (stepsForward >= 1 && stepsForward <= Math.min(80, n - 1)) {
-        const pathPoints = [{ lat: from.lat, lng: from.lng }]
+        const inner = []
         let cursor = fromProj.index
         for (let s = 1; s <= stepsForward; s++) {
           cursor = (cursor + 1) % n
           const pt = { lat: coords[cursor][1], lng: coords[cursor][0] }
-          // Avoid duplicate vertex right next to start/end
-          if (s === stepsForward && haversineMeters(pt, to) < 3) continue
-          if (haversineMeters(pathPoints[pathPoints.length - 1], pt) >= 1.5) {
-            pathPoints.push(pt)
+          if (inner.length === 0) {
+            if (haversineMeters(from, pt) >= 2) inner.push(pt)
+          } else if (haversineMeters(inner[inner.length - 1], pt) >= 1.5) {
+            inner.push(pt)
           }
         }
-        if (haversineMeters(pathPoints[pathPoints.length - 1], to) >= 0.5) {
-          pathPoints.push({ lat: to.lat, lng: to.lng })
+
+        // Trim tail vertices that overshoot past `to` (prevents backward 180° final step!)
+        while (inner.length > 0) {
+          const lastV = inner[inner.length - 1]
+          const prevPt = inner.length > 1 ? inner[inner.length - 2] : from
+          const distToEnd = haversineMeters(lastV, to)
+          const segIn = computeBearingDeg(prevPt, lastV)
+          const segOut = computeBearingDeg(lastV, to)
+          const reversesPrev =
+            segIn !== null && segOut !== null && Math.abs(shortestAngleDeltaDeg(segIn, segOut)) > 90
+          const reversesChord =
+            chordBearing !== null &&
+            segOut !== null &&
+            Math.abs(shortestAngleDeltaDeg(chordBearing, segOut)) > 90
+          if (distToEnd < 3 || segOut === null || reversesPrev || reversesChord) {
+            inner.pop()
+          } else {
+            break
+          }
+        }
+
+        // Trim leading vertices that sit behind `from` (prevents initial backward wiggle!)
+        while (inner.length > 0) {
+          const firstV = inner[0]
+          const nextPt = inner.length > 1 ? inner[1] : to
+          const distFromStart = haversineMeters(from, firstV)
+          const segStart = computeBearingDeg(from, firstV)
+          const segNext = computeBearingDeg(firstV, nextPt)
+          const reversesNext =
+            segStart !== null &&
+            segNext !== null &&
+            Math.abs(shortestAngleDeltaDeg(segStart, segNext)) > 90
+          const reversesChord =
+            chordBearing !== null &&
+            segStart !== null &&
+            Math.abs(shortestAngleDeltaDeg(chordBearing, segStart)) > 90
+          if (distFromStart < 3 || segStart === null || reversesNext || reversesChord) {
+            inner.shift()
+          } else {
+            break
+          }
+        }
+
+        const pathPoints = [{ lat: from.lat, lng: from.lng }, ...inner, { lat: to.lat, lng: to.lng }]
+
+        // Final strict monotonicity check: no segment may reverse > 95° against chord or previous segment
+        let hasReversal = false
+        let prevSegBearing = null
+        for (let i = 0; i < pathPoints.length - 1; i++) {
+          const b = computeBearingDeg(pathPoints[i], pathPoints[i + 1])
+          if (b === null) continue
+          if (chordBearing !== null && Math.abs(shortestAngleDeltaDeg(chordBearing, b)) > 105) {
+            hasReversal = true
+            break
+          }
+          if (prevSegBearing !== null && Math.abs(shortestAngleDeltaDeg(prevSegBearing, b)) > 110) {
+            hasReversal = true
+            break
+          }
+          prevSegBearing = b
         }
 
         const { cumDistM, totalDistM } = buildPolylineMetrics(pathPoints)
         if (
+          !hasReversal &&
           pathPoints.length >= 2 &&
           totalDistM >= 4 &&
           totalDistM <= maxDistM &&
           totalDistM <= Math.max(directDistM * 2.4, directDistM + 35)
         ) {
-          return { mode: 'route', points: pathPoints, cumDistM, totalDistM }
+          return { mode: 'route', points: pathPoints, cumDistM, totalDistM, chordBearing }
         }
       }
     }
@@ -601,18 +680,18 @@ export function buildMotionPath(
     { lat: to.lat, lng: to.lng },
   ]
   const { cumDistM, totalDistM } = buildPolylineMetrics(linearPoints)
-  return { mode: 'linear', points: linearPoints, cumDistM, totalDistM }
+  return { mode: 'linear', points: linearPoints, cumDistM, totalDistM, chordBearing }
 }
 
 /**
- * Samples interpolated `(lat, lng, bearingDeg)` along a path built by `buildMotionPath` at `t ∈ [0, 1]`.
+ * Samples interpolated `(lat, lng, bearingDeg, segLenM)` along a path built by `buildMotionPath` at `t ∈ [0, 1]`.
  */
 export function samplePathAt(path, t) {
   const points = path?.points
   if (!Array.isArray(points) || !points.length) return null
   if (points.length === 1 || !path.totalDistM || path.totalDistM <= 0) {
     const last = points[points.length - 1]
-    return { lat: last.lat, lng: last.lng, bearingDeg: null }
+    return { lat: last.lat, lng: last.lng, bearingDeg: null, segLenM: 0 }
   }
 
   const clampedT = Math.min(1, Math.max(0, Number(t) || 0))
@@ -636,11 +715,13 @@ export function samplePathAt(path, t) {
     lat: a.lat + (b.lat - a.lat) * localT,
     lng: a.lng + (b.lng - a.lng) * localT,
     bearingDeg: computeBearingDeg(a, b),
+    segLenM: cum[segIdx + 1] - cum[segIdx],
   }
 }
 
 /**
  * Pure Stop Board ETA calculation across all routes passing an anchor stop cluster.
+ * Filters out departed vehicles that would wrap around an entire 60km route loop (`> maxForwardM` or `> maxEtaMin`).
  */
 export function computeStopEtaForVehicles({
   anchorStop,
@@ -650,24 +731,29 @@ export function computeStopEtaForVehicles({
   getRouteForVehicle,
   getTelemetry = () => null,
   maxResults = 10,
+  maxForwardM = 12_000,
+  maxEtaMin = 45,
 }) {
   if (!anchorStop || !isValidCoord(Number(anchorStop.lat), Number(anchorStop.lng))) {
-    return { routes: [], arrivals: [] }
+    return { routes: [], arrivals: [], isCluster: false }
   }
 
   const anchorPos = { lat: Number(anchorStop.lat), lng: Number(anchorStop.lng) }
   const anchorNorm = normalizeStopName(anchorStop.name)
   const routes = []
   const stopsByRoute = new Map()
+  const matchedNames = new Set()
 
   for (const route of routesList) {
     if (!Array.isArray(route?.stops)) continue
     const matches = []
     for (const stop of route.stops) {
       const dist = haversineMeters(anchorPos, { lat: stop.lat, lng: stop.lng })
-      const sameName = anchorNorm && normalizeStopName(stop.name) === anchorNorm
+      const norm = normalizeStopName(stop.name)
+      const sameName = anchorNorm && norm === anchorNorm
       if (dist <= 140 || (sameName && dist <= 260)) {
         matches.push(stop)
+        if (norm) matchedNames.add(norm)
       }
     }
     if (matches.length) {
@@ -712,7 +798,7 @@ export function computeStopEtaForVehicles({
         }
       }
 
-      if (!Number.isFinite(bestForwardM)) continue
+      if (!Number.isFinite(bestForwardM) || bestForwardM > maxForwardM) continue
 
       const baseSpeed =
         tel && tel.speedKmh !== null && Number.isFinite(tel.speedKmh) && tel.speedKmh >= 8
@@ -720,6 +806,8 @@ export function computeStopEtaForVehicles({
           : route.speed_kmh || 25
       const effectiveKmh = Math.max(10, baseSpeed * 0.85)
       const etaMin = (bestForwardM / 1000 / effectiveKmh) * 60
+      if (etaMin > maxEtaMin) continue
+
       const arriving = bestForwardM < 180 || etaMin < 1
 
       arrivals.push({
@@ -733,5 +821,9 @@ export function computeStopEtaForVehicles({
   }
 
   arrivals.sort((a, b) => a.etaMin - b.etaMin || a.forwardM - b.forwardM || a.vehicleId - b.vehicleId)
-  return { routes, arrivals: arrivals.slice(0, maxResults) }
+  return {
+    routes,
+    arrivals: arrivals.slice(0, maxResults),
+    isCluster: matchedNames.size > 1,
+  }
 }

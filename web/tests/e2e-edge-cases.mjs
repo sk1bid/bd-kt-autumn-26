@@ -572,6 +572,14 @@ async function run() {
       await cdp.eval(`document.getElementById('detail-back').click()`)
       await cdp.eval(`(() => { const el = document.getElementById('fleet-search'); el.value = '999'; el.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('fleet-search-form').requestSubmit(); })()`)
       await cdp.waitFor(`document.getElementById('card-error')?.textContent?.includes('не найдена')`, { label: '404 card error for #999' })
+
+      const notFoundState = await cdp.eval(`({
+        search: location.search,
+        logText: document.getElementById('shift-log-list').textContent,
+      })`)
+      assert.ok(!notFoundState.search.includes('vehicle=999'), '404 vehicle ID must NOT be persisted in URL')
+      assert.ok(notFoundState.logText.includes('Машина №999 не найдена'), 'Shift log must record 404 warning')
+      assert.ok(!notFoundState.logText.includes('Открыта машина №999'), 'Shift log must NOT record "Открыта машина №999" on 404')
     })
 
     /* =======================================================
@@ -742,12 +750,17 @@ async function run() {
         return { status: 200, body: {} }
       }
 
-      // Case A: Empty list (0 vehicles)
+      // Case A: Empty list (0 vehicles) — captions header must be hidden
       nearbyList = []
       await navigateAndBoot()
       await cdp.eval(`document.getElementById('live-toggle').click()`)
       assert.equal(await cdp.eval(`document.getElementById('count').textContent`), '0')
       assert.ok(await cdp.eval(`Boolean(document.querySelector('#rows .empty-list'))`))
+      assert.equal(
+        await cdp.eval(`document.querySelector('#fleet-master .captions').hidden`),
+        true,
+        'Table captions header must be hidden when 0 vehicles are shown'
+      )
 
       // Case B: 100 vehicles at the EXACT SAME coordinate (stress spreadOverlappingPins & layout)
       nearbyList = Array.from({ length: 100 }, (_, i) => ({
@@ -808,6 +821,45 @@ async function run() {
       await cdp.eval(`document.getElementById('tab-fleet').click()`)
       await sleep(80)
       await checkNoOverflowAndNoXss('Mobile 390 Dark Fleet + Bottom Sheet')
+
+      // QA Audit Regression #2: Dark Mode contrast of active "Все" chip in #kind-filters
+      const darkChip = await cdp.eval(`(() => {
+        const el = document.querySelector('#kind-filters .kind-chip.kind-all[aria-pressed="true"]');
+        const cs = getComputedStyle(el);
+        const parseRgb = s => (s.match(/\\d+/g) || [0,0,0]).slice(0,3).map(Number);
+        const lum = rgb => {
+          const [r,g,b] = rgb.map(v => { const x = v/255; return x <= 0.03928 ? x/12.92 : ((x+0.055)/1.055)**2.4; });
+          return 0.2126*r + 0.7152*g + 0.0722*b;
+        };
+        const l1 = lum(parseRgb(cs.color));
+        const l2 = lum(parseRgb(cs.backgroundColor));
+        const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        return { color: cs.color, bg: cs.backgroundColor, ratio };
+      })()`)
+      assert.notEqual(darkChip.color, darkChip.bg, 'Active All chip color and bg must differ in Dark Mode')
+      assert.ok(darkChip.ratio >= 10, `Active All chip contrast in Dark Mode too low: ${darkChip.ratio.toFixed(2)}:1 (${darkChip.color} on ${darkChip.bg})`)
+
+      // QA Audit Regression #3: On Mobile 390×844, #here button must NEVER overlap .tools
+      const mobileOverlay = await cdp.eval(`(() => {
+        const here = document.getElementById('here');
+        const wasHidden = here.hidden;
+        here.hidden = false;
+        const toolsRect = document.querySelector('.tools').getBoundingClientRect();
+        const hereRect = here.getBoundingClientRect();
+        here.hidden = wasHidden;
+        const overlaps = !(
+          hereRect.right <= toolsRect.left ||
+          hereRect.left >= toolsRect.right ||
+          hereRect.bottom <= toolsRect.top ||
+          hereRect.top >= toolsRect.bottom
+        );
+        return { overlaps, toolsBottom: toolsRect.bottom, hereTop: hereRect.top };
+      })()`)
+      assert.equal(
+        mobileOverlay.overlaps,
+        false,
+        `#here overlaps .tools on mobile 390×844 (toolsBottom=${mobileOverlay.toolsBottom}, hereTop=${mobileOverlay.hereTop})`
+      )
 
       // Reset viewport & light theme
       await cdp.send('Emulation.setEmulatedMedia', {
@@ -897,14 +949,20 @@ async function run() {
       assert.equal(restored.radius, '5')
       assert.equal(restored.kind, 'bus')
 
-      // Reset kind filter to All, search stop "Ленина" -> open Stop Board -> verify ETA -> Escape closes it
+      // Reset kind filter to All, search stop "Ленина" -> open Stop Board -> verify markers remain visible on map!
       await cdp.eval(`document.querySelector('#kind-filters .kind-chip[data-kind=""]').click()`)
       await cdp.eval(`(() => { const el = document.getElementById('fleet-search'); el.value = 'Ленина'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`)
       await cdp.waitFor(`Boolean(document.querySelector('.stop-result-row'))`, { label: 'stop search result for Ленина' })
       await cdp.eval(`document.querySelector('.stop-result-row').click()`)
       await cdp.waitFor(`!document.getElementById('stop-board').hidden`, { label: 'stop board opened' })
-      const boardText = await cdp.eval(`document.getElementById('stop-board').textContent`)
-      assert.ok(boardText.includes('Табло остановки'), 'Stop board title must render')
+      const stopBoardCheck = await cdp.eval(`({
+        text: document.getElementById('stop-board').textContent,
+        searchVal: document.getElementById('fleet-search').value,
+        markerCount: window.__DISPATCH_DEBUG__.getStats().markerCount,
+      })`)
+      assert.ok(stopBoardCheck.text.includes('Табло остановки'), 'Stop board title must render')
+      assert.equal(stopBoardCheck.searchVal, '', 'Stop text search must clear after opening Stop Board')
+      assert.ok(stopBoardCheck.markerCount > 0, `Vehicle markers must stay visible alongside Stop Board, got ${stopBoardCheck.markerCount}`)
 
       // Escape closes stop board
       await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)

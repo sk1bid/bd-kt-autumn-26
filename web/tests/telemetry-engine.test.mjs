@@ -403,6 +403,42 @@ describe('Route-constrained path interpolation & direction-aware heading', () =>
     const path = buildMotionPath(from, to, bus8, computeBearingDeg(from, to))
     assert.ok(dist <= TELEPORT_DIST_M ? path.mode === 'route' || path.mode === 'linear' : path.mode === 'snap')
   })
+
+  it('never appends a 180° backward tail when `to` is 10m behind nearest route vertex `toIdx`', () => {
+    // Straight Northbound avenue with vertices every 40m: 0m, 40m, 80m, 120m
+    const straightNorthRoute = {
+      id: 'north-overshoot',
+      coordinates: [
+        [offsetMeters(BASE, 0, 0).lng, offsetMeters(BASE, 0, 0).lat],
+        [offsetMeters(BASE, 40, 0).lng, offsetMeters(BASE, 40, 0).lat],
+        [offsetMeters(BASE, 80, 0).lng, offsetMeters(BASE, 80, 0).lat],
+        [offsetMeters(BASE, 120, 0).lng, offsetMeters(BASE, 120, 0).lat],
+      ],
+    }
+    // `from` is 10m past V0 (projects to idx 0); `to` is 70m North (10m BEHIND V2 at 80m -> projects to idx 2!)
+    const from = offsetMeters(BASE, 10, 0)
+    const to = offsetMeters(BASE, 70, 0)
+    const path = buildMotionPath(from, to, straightNorthRoute, 0)
+
+    assert.ok(path.mode === 'route' || path.mode === 'linear')
+    assert.ok(path.points.length >= 2)
+    // Every single segment must point strictly North (~0°), NEVER reversing 180° South!
+    for (let i = 0; i < path.points.length - 1; i++) {
+      const segBearing = computeBearingDeg(path.points[i], path.points[i + 1])
+      assert.ok(
+        Math.abs(shortestAngleDeltaDeg(0, segBearing)) < 15,
+        `Segment ${i} reversed to ${segBearing}° (expected ~0° North)`
+      )
+    }
+    // Sample across entire animation [0..1] — bearing must stay ~0° at every step including t=0.99!
+    for (const t of [0.1, 0.4, 0.7, 0.92, 0.99]) {
+      const s = samplePathAt(path, t)
+      assert.ok(
+        Math.abs(shortestAngleDeltaDeg(0, s.bearingDeg)) < 15,
+        `Sample at t=${t} reversed to ${s.bearingDeg}°`
+      )
+    }
+  })
 })
 
 /* =========================================================
@@ -653,6 +689,30 @@ describe('computeStopEtaForVehicles (ETA edge cases)', () => {
     assert.ok(routes.some(r => r.id === 'bus-8'))
     assert.equal(arrivals.length, 1)
     assert.ok(arrivals[0].forwardM > 0 && arrivals[0].forwardM < 5000)
+  })
+
+  it('filters out absurd >12 km / >45 min ETAs for vehicles that just departed a 63 km loop', () => {
+    const bus8 = realDataset.routes.find(r => r.id === 'bus-8')
+    // Pick a stop visited only once near an endpoint so a bus just past it faces ~60 km around the loop
+    const stop = bus8.stops[0]
+    const departedCoord = bus8.coordinates[Math.min(bus8.coordinates.length - 1, stop.coord_index + 20)]
+    const approachingCoord = bus8.coordinates[Math.max(0, bus8.coordinates.length - 6)]
+
+    const { arrivals } = computeStopEtaForVehicles({
+      anchorStop: stop,
+      routesList: [bus8],
+      routeCumDistById: new Map([[bus8.id, buildRouteCumDist(bus8)]]),
+      vehicles: [
+        { vehicle_id: 101, latitude: departedCoord[1], longitude: departedCoord[0] },
+        { vehicle_id: 102, latitude: approachingCoord[1], longitude: approachingCoord[0] },
+      ],
+      getRouteForVehicle: () => bus8,
+    })
+
+    // Departed bus (~60km / ~140min away) MUST be excluded; approaching bus MUST remain!
+    assert.ok(!arrivals.some(a => a.vehicleId === 101), 'Departed bus with >12km/>45min ETA must be filtered out')
+    assert.ok(arrivals.every(a => a.forwardM <= 12_000 && a.etaMin <= 45))
+    assert.ok(arrivals.some(a => a.vehicleId === 102), 'Approaching bus must be kept')
   })
 })
 

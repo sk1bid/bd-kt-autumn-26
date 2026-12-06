@@ -48,6 +48,7 @@ import {
   pluralRu,
   normalizeStopName,
   haversineMeters,
+  shortestAngleDeltaDeg,
   unwrapAngleDeg,
   classifyTelemetryLag,
   getAdmissionWarning,
@@ -434,7 +435,7 @@ function syncUrlState() {
   if (selectedRouteId) {
     params.set('route', selectedRouteId)
   }
-  if (selectedVehicleId !== null) {
+  if (selectedVehicleId !== null && selectedOverview !== null) {
     params.set('vehicle', String(selectedVehicleId))
   }
   if (document.body.dataset.inspector === 'true') {
@@ -631,6 +632,7 @@ for (const btn of tabButtons) {
    ========================= */
 const fleetMasterEl = $('#fleet-master')
 const vehicleDetailEl = $('#vehicle-detail')
+const fleetCaptionsEl = $('#fleet-master .captions')
 const rowsEl = $('#rows')
 const searchEl = $('#fleet-search')
 const kindFiltersEl = $('#kind-filters')
@@ -820,17 +822,19 @@ function renderRouteFilters() {
       const active = selectedRouteId === route.id
       const color = getRouteColor(route)
       const label = getRouteRefLabel(route)
-      const title = `${getRouteFullTitle(route)}${getRouteSubtitle(route) ? ` · ${getRouteSubtitle(route)}` : ''}`
+      const fullTitle = getRouteFullTitle(route)
+      const title = `${fullTitle}${getRouteSubtitle(route) ? ` · ${getRouteSubtitle(route)}` : ''}`
       return `
         <button
           type="button"
           class="route-chip"
           data-route="${esc(route.id)}"
           aria-pressed="${String(active)}"
+          aria-label="${esc(fullTitle)}"
           style="--chip-color:${esc(color)}"
           title="${esc(title)}"
         >
-          <span class="route-dot" style="background:${esc(color)}" aria-hidden="true"></span>
+          <span class="route-kind-icon" style="color:${esc(color)}" aria-hidden="true">${getKindSvg(route.kind)}</span>
           <span>${esc(label)}</span>
         </button>
       `
@@ -1447,7 +1451,7 @@ function renderStopBoard() {
     return
   }
 
-  const { routes, arrivals } = computeStopArrivals(selectedStop)
+  const { routes, arrivals, isCluster } = computeStopArrivals(selectedStop)
   const routeBadgesHtml = routes.length
     ? routes
         .map(route => {
@@ -1494,7 +1498,7 @@ function renderStopBoard() {
     const canExpand = Number(radiusEl.value) < 10
     arrivalsHtml = `
       <div class="stop-eta-empty">
-        <span>Нет машин этих маршрутов в текущем радиусе (${esc(radiusEl.options[radiusEl.selectedIndex]?.text || '')}).</span>
+        <span>Нет приближающихся машин в радиусе (${esc(radiusEl.options[radiusEl.selectedIndex]?.text || '')}).</span>
         ${
           canExpand
             ? '<button id="stop-board-expand" type="button" class="btn-secondary btn-sm">Показать радиус 10 км</button>'
@@ -1505,6 +1509,7 @@ function renderStopBoard() {
   }
 
   const routesWord = pluralRu(routes.length, 'маршрут', 'маршрута', 'маршрутов')
+  const clusterSuffix = isCluster ? ' рядом' : ''
   stopBoardEl.hidden = false
   stopBoardEl.innerHTML = `
     <div class="stop-board-head">
@@ -1512,7 +1517,7 @@ function renderStopBoard() {
         <span class="stop-board-icon" aria-hidden="true">${SIGNPOST_ICON}</span>
         <div>
           <h3 class="stop-board-title">${esc(selectedStop.name)}</h3>
-          <div class="stop-board-sub">Табло остановки · ${routes.length} ${esc(routesWord)} · ${selectedStop.lat.toFixed(4)}, ${selectedStop.lng.toFixed(4)}</div>
+          <div class="stop-board-sub">Табло остановки · ${routes.length} ${esc(routesWord)}${clusterSuffix} · ${selectedStop.lat.toFixed(4)}, ${selectedStop.lng.toFixed(4)}</div>
         </div>
       </div>
       <button id="stop-board-close" type="button" class="icon-close-btn" aria-label="Закрыть табло остановки">
@@ -1554,6 +1559,14 @@ function openStopBoard(stop, { fly = false } = {}) {
     lat: Number(stop.lat),
     lng: Number(stop.lng),
   }
+
+  // Clear stop-name text query so approaching buses/trams stay visible on the map alongside Stop Board
+  const currentQuery = searchEl.value.trim()
+  if (currentQuery && !/^\d+$/.test(currentQuery)) {
+    searchEl.value = ''
+    renderFleet({ fit: false })
+  }
+
   updateSelectedStopLayer()
   renderStopBoard()
   addShiftLog(`Табло остановки «${selectedStop.name}»`, { tone: 'info' })
@@ -1562,6 +1575,7 @@ function openStopBoard(stop, { fly = false } = {}) {
     map.easeTo({
       center: [selectedStop.lng, selectedStop.lat],
       zoom: Math.max(map.getZoom(), 15.2),
+      padding: getFocusMapPadding(),
       duration: prefersReducedMotion ? 0 : 450,
     })
   }
@@ -1814,7 +1828,13 @@ function ensureMarkerAnimationLoop() {
           entry.lat = sample.lat
           entry.lng = sample.lng
           entry.marker.setLngLat([entry.lng, entry.lat])
-          if (entry.motionPath.mode === 'route' && sample.bearingDeg !== null) {
+          if (
+            entry.motionPath.mode === 'route' &&
+            sample.bearingDeg !== null &&
+            sample.segLenM >= 3 &&
+            (entry.motionPath.chordBearing === null ||
+              Math.abs(shortestAngleDeltaDeg(entry.motionPath.chordBearing, sample.bearingDeg)) <= 110)
+          ) {
             applyMarkerHeading(entry, sample.bearingDeg)
           }
         }
@@ -2099,6 +2119,9 @@ function renderFleet({ fit = false, updateCircle = false } = {}) {
   const matchingStops = searchStopsByQuery(queryRaw)
 
   $('#count').textContent = String(filtered.length)
+  if (fleetCaptionsEl) {
+    fleetCaptionsEl.hidden = filtered.length === 0
+  }
 
   // Reconcile DOM rows in-place to preserve scroll position, hover, and focus during 3s live updates
   const scrollTop = rowsEl.scrollTop
@@ -2510,6 +2533,7 @@ function renderVehicleDetailCard(overview) {
     map.easeTo({
       center: [pos.longitude, pos.latitude],
       zoom: Math.max(map.getZoom(), 16),
+      padding: getFocusMapPadding(),
       duration: prefersReducedMotion ? 0 : 450,
     })
   })
@@ -2524,6 +2548,18 @@ function renderVehicleDetailCard(overview) {
   })
 
   renderIcons()
+}
+
+function getFocusMapPadding() {
+  if (mobileMedia.matches) {
+    return {
+      bottom: Math.round(window.innerHeight * 0.44),
+      top: 64,
+      left: 24,
+      right: 56,
+    }
+  }
+  return { top: 48, right: 64, bottom: 48, left: 48 }
 }
 
 function updateOpenDetailLive() {
@@ -2598,12 +2634,7 @@ async function openVehicleOverview(vehicleId, { pan = false, silentLog = false }
   selectedVehicleId = id
   selectedOverview = null
   syncSidebarLayout()
-  syncUrlState()
   updateActiveRouteLayers()
-
-  if (!silentLog) {
-    addShiftLog(`Открыта машина №${id}`, { tone: 'info' })
-  }
 
   vehicleDetailEl.innerHTML = `
     ${renderDetailChrome()}
@@ -2621,6 +2652,10 @@ async function openVehicleOverview(vehicleId, { pan = false, silentLog = false }
       res.status === 404
         ? `Машина №${id} не найдена в базе парка.`
         : res.error
+    if (!silentLog && res.status === 404) {
+      addShiftLog(`Машина №${id} не найдена`, { tone: 'warning' })
+    }
+    syncUrlState()
     vehicleDetailEl.innerHTML = `
       ${renderDetailChrome()}
       <h2 class="detail-plate">Машина №${esc(id)}</h2>
@@ -2635,14 +2670,19 @@ async function openVehicleOverview(vehicleId, { pan = false, silentLog = false }
 
   const overview = res.data
   selectedOverview = overview
-  const p = overview.position
+  syncUrlState()
+  if (!silentLog) {
+    addShiftLog(`Открыта машина №${id}`, { tone: 'info' })
+  }
 
+  const p = overview.position
   if (p) {
     updateTelemetryFromPoint(p.vehicle_id, p)
     if (pan && Math.abs(p.latitude) <= 85) {
       map.easeTo({
         center: [p.longitude, p.latitude],
         zoom: Math.max(map.getZoom(), 15.2),
+        padding: getFocusMapPadding(),
         duration: prefersReducedMotion ? 0 : 420,
       })
     }

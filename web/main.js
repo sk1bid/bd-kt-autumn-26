@@ -41,14 +41,24 @@ import {
   loadRussianVectorStyle,
   createCircleGeoJSON,
   getCircleBounds,
-  haversineMeters,
-  computeBearingDeg,
-  findNearestStop,
-  findNearestCoordIndex,
-  buildRouteCumDist,
-  computeForwardDistanceM,
-  estimateRouteHeadingDeg,
 } from './map-style.js'
+import {
+  TELEPORT_DIST_M,
+  esc,
+  pluralRu,
+  normalizeStopName,
+  haversineMeters,
+  unwrapAngleDeg,
+  classifyTelemetryLag,
+  getAdmissionWarning,
+  buildRouteCumDist,
+  findNearestStop,
+  estimateRouteHeadingDeg,
+  computeNextTelemetry,
+  buildMotionPath,
+  samplePathAt,
+  computeStopEtaForVehicles,
+} from './telemetry-engine.js'
 import './style.css'
 
 maplibregl.setWorkerUrl(workerUrl)
@@ -89,14 +99,6 @@ const ICON_SET = {
 
 const renderIcons = () => createIcons({ icons: ICON_SET })
 const $ = selector => document.querySelector(selector)
-
-const esc = value =>
-  String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
 
 const ORIGIN = { lat: 55.0302, lng: 82.9204 }
 const DEFAULT_3D_PITCH = 46
@@ -238,46 +240,7 @@ function formatMeters(meters) {
 }
 
 function getAgeInfo(generatedAt) {
-  const ts = Date.parse(generatedAt)
-  if (Number.isNaN(ts)) {
-    return { seconds: 0, text: '—', warn: false, old: false }
-  }
-  const seconds = Math.max(0, Math.round((Date.now() - ts) / 1000))
-  const warn = seconds >= 180
-  const old = seconds >= 300
-  if (seconds < 60) {
-    return { seconds, text: `${seconds} сек назад`, warn, old }
-  }
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) {
-    return { seconds, text: `${minutes} мин назад`, warn, old }
-  }
-  const hours = Math.floor(minutes / 60)
-  return { seconds, text: `${hours} ч назад`, warn, old }
-}
-
-function getAdmissionWarning(isoDate) {
-  if (!isoDate) return null
-  const expiryMs = Date.parse(`${isoDate}T23:59:59`)
-  if (Number.isNaN(expiryMs)) return null
-  const daysLeft = Math.ceil((expiryMs - Date.now()) / 86_400_000)
-  if (daysLeft < 0) {
-    return { tone: 'danger', text: 'Допуск истёк', daysLeft }
-  }
-  if (daysLeft <= 30) {
-    return { tone: 'warn', text: 'Допуск скоро истекает', daysLeft }
-  }
-  return null
-}
-
-function normalizeStopName(name) {
-  return String(name || '')
-    .toLowerCase()
-    .replace(/ё/g, 'е')
-    .replace(/[«»"']/g, '')
-    .replace(/\s*\(т\)\s*$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  return classifyTelemetryLag(generatedAt)
 }
 
 function localDatetimeToNskIso(value) {
@@ -1459,83 +1422,16 @@ function updateCenterLabel() {
 /* =========================
    Stop Board («Табло остановки») & Live Polyline ETA
    ========================= */
-function findMatchingStopsForCluster(anchorStop) {
-  const anchorPos = { lat: anchorStop.lat, lng: anchorStop.lng }
-  const anchorNorm = normalizeStopName(anchorStop.name)
-  const routes = []
-  const stopsByRoute = new Map()
-
-  for (const route of routesList) {
-    if (!Array.isArray(route.stops)) continue
-    const matches = []
-    for (const stop of route.stops) {
-      const dist = haversineMeters(anchorPos, { lat: stop.lat, lng: stop.lng })
-      const sameName = anchorNorm && normalizeStopName(stop.name) === anchorNorm
-      if (dist <= 140 || (sameName && dist <= 260)) {
-        matches.push(stop)
-      }
-    }
-    if (matches.length) {
-      routes.push(route)
-      stopsByRoute.set(route.id, matches)
-    }
-  }
-
-  return { routes, stopsByRoute }
-}
-
 function computeStopArrivals(anchorStop) {
-  const { routes, stopsByRoute } = findMatchingStopsForCluster(anchorStop)
-  const arrivals = []
-
-  for (const route of routes) {
-    const matchingStops = stopsByRoute.get(route.id) || []
-    const geom = routeCumDistById.get(route.id)
-    if (!geom || !geom.totalDistM) continue
-
-    for (const item of nearbyItems) {
-      const vehRoute = getRouteForVehicle(item.vehicle_id)
-      if (!vehRoute || vehRoute.id !== route.id) continue
-
-      const vehIdx = findNearestCoordIndex(route, item.latitude, item.longitude)
-      if (vehIdx < 0) continue
-
-      let bestForwardM = Infinity
-      for (const stop of matchingStops) {
-        const stopIdx =
-          Number.isInteger(stop.coord_index) && stop.coord_index >= 0
-            ? stop.coord_index
-            : findNearestCoordIndex(route, stop.lat, stop.lng)
-        if (stopIdx < 0) continue
-        const forwardM = computeForwardDistanceM(geom.cumDistM, geom.totalDistM, vehIdx, stopIdx)
-        if (forwardM < bestForwardM) {
-          bestForwardM = forwardM
-        }
-      }
-
-      if (!Number.isFinite(bestForwardM)) continue
-
-      const tel = vehicleTelemetry.get(item.vehicle_id)
-      const baseSpeed =
-        tel && tel.speedKmh !== null && tel.speedKmh >= 8
-          ? tel.speedKmh
-          : route.speed_kmh || 25
-      const effectiveKmh = Math.max(10, baseSpeed * 0.85)
-      const etaMin = (bestForwardM / 1000 / effectiveKmh) * 60
-      const arriving = bestForwardM < 180 || etaMin < 1
-
-      arrivals.push({
-        vehicleId: item.vehicle_id,
-        route,
-        forwardM: bestForwardM,
-        etaMin,
-        arriving,
-      })
-    }
-  }
-
-  arrivals.sort((a, b) => a.etaMin - b.etaMin || a.forwardM - b.forwardM)
-  return { routes, arrivals: arrivals.slice(0, 10) }
+  return computeStopEtaForVehicles({
+    anchorStop,
+    routesList,
+    routeCumDistById,
+    vehicles: nearbyItems,
+    getRouteForVehicle,
+    getTelemetry: id => vehicleTelemetry.get(Number(id)) || null,
+    maxResults: 10,
+  })
 }
 
 function formatEtaLabel(arrival) {
@@ -1608,6 +1504,7 @@ function renderStopBoard() {
     `
   }
 
+  const routesWord = pluralRu(routes.length, 'маршрут', 'маршрута', 'маршрутов')
   stopBoardEl.hidden = false
   stopBoardEl.innerHTML = `
     <div class="stop-board-head">
@@ -1615,7 +1512,7 @@ function renderStopBoard() {
         <span class="stop-board-icon" aria-hidden="true">${SIGNPOST_ICON}</span>
         <div>
           <h3 class="stop-board-title">${esc(selectedStop.name)}</h3>
-          <div class="stop-board-sub">Табло остановки · ${routes.length} маршр. · ${selectedStop.lat.toFixed(4)}, ${selectedStop.lng.toFixed(4)}</div>
+          <div class="stop-board-sub">Табло остановки · ${routes.length} ${esc(routesWord)} · ${selectedStop.lat.toFixed(4)}, ${selectedStop.lng.toFixed(4)}</div>
         </div>
       </div>
       <button id="stop-board-close" type="button" class="icon-close-btn" aria-label="Закрыть табло остановки">
@@ -1678,81 +1575,16 @@ function closeStopBoard() {
 }
 
 /* =========================
-   Telemetry (Speed & Heading) & Yandex Maps 1:1 Persistent Markers
+   Telemetry (Speed, Heading, Lag) & Yandex Maps 1:1 Persistent Markers
    ========================= */
-function updateTelemetryFromPoint(vehicleId, { latitude, longitude, generated_at, revision }) {
+function updateTelemetryFromPoint(vehicleId, point) {
   const id = Number(vehicleId)
-  const lat = Number(latitude)
-  const lng = Number(longitude)
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
-
-  const rev = Number.isFinite(Number(revision)) ? Number(revision) : null
-  const obsTimeMs = Date.parse(generated_at) || Date.now()
-  const nowMs = Date.now()
-  const prev = vehicleTelemetry.get(id)
-
-  if (!prev) {
-    const route = getRouteForVehicle(id)
-    const initialHeading = estimateRouteHeadingDeg(route, lat, lng)
-    const entry = {
-      lat,
-      lng,
-      revision: rev,
-      timeMs: obsTimeMs,
-      observedAtMs: nowMs,
-      headingDeg: initialHeading,
-      speedKmh: null,
-      moving: null,
-    }
-    vehicleTelemetry.set(id, entry)
-    return entry
+  const prev = vehicleTelemetry.get(id) || null
+  const route = getRouteForVehicle(id)
+  const next = computeNextTelemetry(prev, point, route, Date.now())
+  if (next) {
+    vehicleTelemetry.set(id, next)
   }
-
-  const isNewRevision = rev !== null && prev.revision !== null && rev > prev.revision
-  const distM = haversineMeters({ lat: prev.lat, lng: prev.lng }, { lat, lng })
-  const coordsChanged = distM >= 0.8
-
-  if (!isNewRevision && !coordsChanged) {
-    return prev
-  }
-
-  let dtSec = (obsTimeMs - prev.timeMs) / 1000
-  if (!Number.isFinite(dtSec) || dtSec <= 0.25 || dtSec > 120) {
-    dtSec = Math.max(0.5, (nowMs - prev.observedAtMs) / 1000)
-  }
-
-  let headingDeg = prev.headingDeg
-  let speedKmh = prev.speedKmh
-  let moving = prev.moving
-
-  if (distM >= 1.5 && distM < 1500) {
-    headingDeg = computeBearingDeg({ lat: prev.lat, lng: prev.lng }, { lat, lng })
-    const rawSpeed = Math.min(110, Math.max(0, (distM / dtSec) * 3.6))
-    speedKmh =
-      prev.speedKmh !== null && Number.isFinite(prev.speedKmh)
-        ? rawSpeed * 0.65 + prev.speedKmh * 0.35
-        : rawSpeed
-    moving = speedKmh >= 3
-  } else if (isNewRevision && distM < 1.5) {
-    speedKmh = 0
-    moving = false
-  } else if (distM >= 1500) {
-    const route = getRouteForVehicle(id)
-    const est = estimateRouteHeadingDeg(route, lat, lng)
-    if (est !== null) headingDeg = est
-  }
-
-  const next = {
-    lat,
-    lng,
-    revision: rev !== null ? rev : prev.revision,
-    timeMs: obsTimeMs,
-    observedAtMs: nowMs,
-    headingDeg,
-    speedKmh,
-    moving,
-  }
-  vehicleTelemetry.set(id, next)
   return next
 }
 
@@ -1811,20 +1643,35 @@ function spreadOverlappingPins() {
 function applyMarkerHeading(entry, headingDeg) {
   const beakEl = entry.beakEl
   if (!beakEl) return
-  if (headingDeg === null || !Number.isFinite(headingDeg)) {
+  if (headingDeg === null || headingDeg === undefined || !Number.isFinite(headingDeg)) {
     beakEl.dataset.visible = 'false'
     return
   }
-  const adjusted = headingDeg - map.getBearing()
+  // Unwrap geographic heading continuously so 355° -> 5° rotates +10° (never -350°!)
+  entry.continuousHeading = unwrapAngleDeg(entry.continuousHeading, headingDeg)
+  const displayDeg = entry.continuousHeading - map.getBearing()
   beakEl.dataset.visible = 'true'
-  entry.el.style.setProperty('--heading', `${adjusted.toFixed(1)}deg`)
+  entry.el.style.setProperty('--heading', `${displayDeg.toFixed(1)}deg`)
 }
 
 function updateAllMarkerHeadings() {
   for (const entry of vehicleMarkers.values()) {
-    const tel = vehicleTelemetry.get(entry.id)
-    applyMarkerHeading(entry, tel ? tel.headingDeg : null)
+    if (entry.continuousHeading !== null && Number.isFinite(entry.continuousHeading)) {
+      const displayDeg = entry.continuousHeading - map.getBearing()
+      entry.beakEl.dataset.visible = 'true'
+      entry.el.style.setProperty('--heading', `${displayDeg.toFixed(1)}deg`)
+    } else {
+      const tel = vehicleTelemetry.get(entry.id)
+      applyMarkerHeading(entry, tel ? tel.headingDeg : null)
+    }
   }
+}
+
+function applyMarkerLagState(entry, generatedAt) {
+  const lag = classifyTelemetryLag(generatedAt)
+  entry.lagState = lag.lagState
+  entry.generatedAt = generatedAt || entry.generatedAt || null
+  entry.el.dataset.lag = lag.lagState
 }
 
 function applyMarkerPresentation(entry, { active, route }) {
@@ -1842,7 +1689,7 @@ function applyMarkerPresentation(entry, { active, route }) {
 
   if (entry.presentationKey !== presentationKey) {
     entry.presentationKey = presentationKey
-    entry.circleEl.innerHTML = getKindSvg(kind)
+    entry.circleEl.innerHTML = `${getKindSvg(kind)}<span class="ym-pin-lag-dot" aria-hidden="true"></span>`
     entry.labelEl.textContent = refLabel
     entry.el.setAttribute(
       'aria-label',
@@ -1853,10 +1700,45 @@ function applyMarkerPresentation(entry, { active, route }) {
   }
 }
 
-function createPersistentMarker({ id, lat, lng, active, route }) {
+function triggerPinSnapVisual(entry) {
+  if (prefersReducedMotion) return
+  entry.el.classList.remove('ym-pin-snap')
+  void entry.el.offsetWidth
+  entry.el.classList.add('ym-pin-snap')
+  clearTimeout(entry.snapTimer)
+  entry.snapTimer = setTimeout(() => {
+    entry.el.classList.remove('ym-pin-snap')
+  }, 240)
+}
+
+function snapMarkerToPosition(entry, lat, lng, { fade = false } = {}) {
+  animatingMarkers.delete(entry)
+  entry.motionPath = null
+  entry.lat = lat
+  entry.lng = lng
+  entry.fromLat = lat
+  entry.fromLng = lng
+  entry.toLat = lat
+  entry.toLng = lng
+  entry.marker.setLngLat([lng, lat])
+  if (fade) {
+    triggerPinSnapVisual(entry)
+  }
+}
+
+function snapAllAnimatingMarkers() {
+  if (!animatingMarkers.size) return
+  for (const entry of Array.from(animatingMarkers)) {
+    snapMarkerToPosition(entry, entry.toLat, entry.toLng, { fade: false })
+  }
+  spreadOverlappingPins()
+}
+
+function createPersistentMarker({ id, lat, lng, active, route, generatedAt }) {
   const el = document.createElement('div')
   el.className = 'ym-pin'
   el.dataset.id = String(id)
+  el.dataset.lag = 'fresh'
   el.setAttribute('role', 'button')
   el.setAttribute('tabindex', '-1')
   el.innerHTML = `
@@ -1889,8 +1771,13 @@ function createPersistentMarker({ id, lat, lng, active, route }) {
     fromLng: lng,
     toLat: lat,
     toLng: lng,
+    motionPath: null,
     animStart: 0,
     animDuration: 0,
+    continuousHeading: null,
+    lagState: 'fresh',
+    generatedAt: generatedAt || null,
+    snapTimer: null,
     el,
     beakEl,
     circleEl,
@@ -1902,6 +1789,7 @@ function createPersistentMarker({ id, lat, lng, active, route }) {
   }
 
   applyMarkerPresentation(entry, { active, route })
+  applyMarkerLagState(entry, generatedAt)
   const tel = vehicleTelemetry.get(id)
   applyMarkerHeading(entry, tel ? tel.headingDeg : null)
 
@@ -1920,10 +1808,23 @@ function ensureMarkerAnimationLoop() {
     for (const entry of Array.from(animatingMarkers)) {
       const elapsed = now - entry.animStart
       const t = entry.animDuration > 0 ? Math.min(1, elapsed / entry.animDuration) : 1
-      entry.lat = entry.fromLat + (entry.toLat - entry.fromLat) * t
-      entry.lng = entry.fromLng + (entry.toLng - entry.fromLng) * t
-      entry.marker.setLngLat([entry.lng, entry.lat])
+      if (entry.motionPath) {
+        const sample = samplePathAt(entry.motionPath, t)
+        if (sample) {
+          entry.lat = sample.lat
+          entry.lng = sample.lng
+          entry.marker.setLngLat([entry.lng, entry.lat])
+          if (entry.motionPath.mode === 'route' && sample.bearingDeg !== null) {
+            applyMarkerHeading(entry, sample.bearingDeg)
+          }
+        }
+      } else {
+        entry.lat = entry.fromLat + (entry.toLat - entry.fromLat) * t
+        entry.lng = entry.fromLng + (entry.toLng - entry.fromLng) * t
+        entry.marker.setLngLat([entry.lng, entry.lat])
+      }
       if (t >= 1) {
+        entry.motionPath = null
         animatingMarkers.delete(entry)
       }
     }
@@ -1941,37 +1842,74 @@ function ensureMarkerAnimationLoop() {
   markerAnimRaf = requestAnimationFrame(step)
 }
 
-function upsertPersistentMarker({ id, lat, lng, active, route }) {
+function upsertPersistentMarker({ id, lat, lng, active, route, generatedAt }) {
+  const tel = vehicleTelemetry.get(id)
+  // Respect filtered anchor coordinates on GPS jitter / anti-snapback holds
+  const targetLat = tel ? tel.lat : lat
+  const targetLng = tel ? tel.lng : lng
+
   const existing = vehicleMarkers.get(id)
   if (!existing) {
-    return createPersistentMarker({ id, lat, lng, active, route })
+    return createPersistentMarker({
+      id,
+      lat: targetLat,
+      lng: targetLng,
+      active,
+      route,
+      generatedAt,
+    })
   }
 
   applyMarkerPresentation(existing, { active, route })
-  const tel = vehicleTelemetry.get(id)
+  applyMarkerLagState(existing, generatedAt)
+
+  // On GPS jitter or anti-snapback hold: keep course and position rock-steady
+  if (tel && (tel.motionHint === 'hold' || tel.isSnapback)) {
+    return existing
+  }
+
   applyMarkerHeading(existing, tel ? tel.headingDeg : null)
 
-  const targetDeltaM = haversineMeters({ lat: existing.toLat, lng: existing.toLng }, { lat, lng })
+  const targetDeltaM = haversineMeters(
+    { lat: existing.toLat, lng: existing.toLng },
+    { lat: targetLat, lng: targetLng }
+  )
   if (targetDeltaM >= 0.5) {
-    const visualDeltaM = haversineMeters({ lat: existing.lat, lng: existing.lng }, { lat, lng })
-    if (prefersReducedMotion || visualDeltaM > 1500) {
-      animatingMarkers.delete(existing)
-      existing.lat = lat
-      existing.lng = lng
-      existing.fromLat = lat
-      existing.fromLng = lng
-      existing.toLat = lat
-      existing.toLng = lng
-      existing.marker.setLngLat([lng, lat])
+    const visualDeltaM = haversineMeters(
+      { lat: existing.lat, lng: existing.lng },
+      { lat: targetLat, lng: targetLng }
+    )
+    const shouldSnap =
+      prefersReducedMotion ||
+      (tel && tel.motionHint === 'snap') ||
+      visualDeltaM > TELEPORT_DIST_M
+
+    if (shouldSnap) {
+      snapMarkerToPosition(existing, targetLat, targetLng, {
+        fade: visualDeltaM > TELEPORT_DIST_M,
+      })
     } else {
-      existing.fromLat = existing.lat
-      existing.fromLng = existing.lng
-      existing.toLat = lat
-      existing.toLng = lng
-      existing.animStart = performance.now()
-      existing.animDuration = MARKER_ANIM_MS
-      animatingMarkers.add(existing)
-      ensureMarkerAnimationLoop()
+      const path = buildMotionPath(
+        { lat: existing.lat, lng: existing.lng },
+        { lat: targetLat, lng: targetLng },
+        route,
+        tel ? tel.headingDeg : null
+      )
+      if (path.mode === 'snap') {
+        snapMarkerToPosition(existing, targetLat, targetLng, { fade: true })
+      } else if (path.mode === 'hold') {
+        // Stay still
+      } else {
+        existing.fromLat = existing.lat
+        existing.fromLng = existing.lng
+        existing.toLat = targetLat
+        existing.toLng = targetLng
+        existing.motionPath = path
+        existing.animStart = performance.now()
+        existing.animDuration = MARKER_ANIM_MS
+        animatingMarkers.add(existing)
+        ensureMarkerAnimationLoop()
+      }
     }
   }
 
@@ -2205,6 +2143,7 @@ function renderFleet({ fit = false, updateCircle = false } = {}) {
       lng: item.longitude,
       active,
       route,
+      generatedAt: item.generated_at,
     })
   })
 
@@ -2287,6 +2226,7 @@ function renderFleet({ fit = false, updateCircle = false } = {}) {
         lng: p.longitude,
         active: true,
         route: getRouteForVehicle(p.vehicle_id),
+        generatedAt: p.generated_at,
       })
     }
   }
@@ -2305,6 +2245,12 @@ function renderFleet({ fit = false, updateCircle = false } = {}) {
   }
 }
 
+function renderLagBadgeHtml(lag) {
+  if (!lag || lag.lagState === 'fresh') return ''
+  const tone = lag.lagState === 'lost' ? 'danger' : 'warn'
+  return `<span class="pill ${tone}">${INLINE_CLOCK_SVG}<span>${esc(lag.detailText)}</span></span>`
+}
+
 function refreshRelativeAges() {
   for (const el of rowsEl.querySelectorAll('.age-cell[data-ts]')) {
     const age = getAgeInfo(el.dataset.ts)
@@ -2316,10 +2262,21 @@ function refreshRelativeAges() {
       row.classList.toggle('is-stale-warn', age.warn)
     }
   }
+  for (const entry of vehicleMarkers.values()) {
+    if (entry.generatedAt) {
+      applyMarkerLagState(entry, entry.generatedAt)
+    }
+  }
   const cardAgeEl = vehicleDetailEl.querySelector('[data-card-ts]')
   if (cardAgeEl) {
     const age = getAgeInfo(cardAgeEl.dataset.cardTs)
     cardAgeEl.textContent = age.text
+    const lagWrap = vehicleDetailEl.querySelector('[data-live-lag]')
+    if (lagWrap) {
+      const html = renderLagBadgeHtml(age)
+      lagWrap.innerHTML = html
+      lagWrap.hidden = !html
+    }
   }
 }
 
@@ -2402,13 +2359,12 @@ setInterval(() => {
 }, LIVE_POLL_MS)
 
 document.addEventListener('visibilitychange', () => {
-  if (
-    document.visibilityState === 'visible' &&
-    liveEnabled &&
-    activeTabId === 'tab-fleet' &&
-    !isBooting
-  ) {
-    loadNearby({ fit: false, silent: true })
+  if (document.visibilityState === 'visible') {
+    // Prevent stale animations from replaying in a burst after background tab suspension
+    snapAllAnimatingMarkers()
+    if (liveEnabled && activeTabId === 'tab-fleet' && !isBooting) {
+      loadNearby({ fit: false, silent: true })
+    }
   }
 })
 
@@ -2465,6 +2421,7 @@ function renderVehicleDetailCard(overview) {
     const canFocus = Math.abs(p.latitude) <= 85
     const speedStatus = formatTelemetrySpeedStatus(tel)
     const nearest = route ? findNearestStop(route, p.latitude, p.longitude) : null
+    const lagBadgeHtml = renderLagBadgeHtml(age)
 
     positionHtml = `
       <div class="pos-block">
@@ -2495,6 +2452,7 @@ function renderVehicleDetailCard(overview) {
               : ''
           }
         </div>
+        <div class="pos-lag-row" data-live-lag ${lagBadgeHtml ? '' : 'hidden'}>${lagBadgeHtml}</div>
         <div class="pos-meta">
           Сигнал: <span data-live-ts-abs>${esc(formatTimestamp(p.generated_at))}</span> (<span data-card-ts="${esc(p.generated_at)}">${esc(age.text)}</span>)<span class="inspector-only"> · ревизия #<span data-live-rev>${esc(p.revision)}</span></span>
         </div>
@@ -2612,10 +2570,18 @@ function updateOpenDetailLive() {
     absEl.textContent = formatTimestamp(liveItem.generated_at)
   }
 
+  const age = getAgeInfo(liveItem.generated_at)
   const cardAgeEl = vehicleDetailEl.querySelector('[data-card-ts]')
   if (cardAgeEl) {
     cardAgeEl.dataset.cardTs = liveItem.generated_at
-    cardAgeEl.textContent = getAgeInfo(liveItem.generated_at).text
+    cardAgeEl.textContent = age.text
+  }
+
+  const lagWrap = vehicleDetailEl.querySelector('[data-live-lag]')
+  if (lagWrap) {
+    const html = renderLagBadgeHtml(age)
+    lagWrap.innerHTML = html
+    lagWrap.hidden = !html
   }
 
   const revEl = vehicleDetailEl.querySelector('[data-live-rev]')
@@ -3397,3 +3363,51 @@ loadNearby({ fit: false, updateCircle: true })
 if (initialVehicleId !== null) {
   openVehicleOverview(initialVehicleId, { pan: true, silentLog: true })
 }
+
+// Read-only diagnostic snapshot for automated E2E verification (no mutations, no secrets)
+Object.defineProperty(window, '__DISPATCH_DEBUG__', {
+  configurable: false,
+  enumerable: false,
+  value: Object.freeze({
+    getMarkersState() {
+      const out = []
+      for (const entry of vehicleMarkers.values()) {
+        const tel = vehicleTelemetry.get(entry.id)
+        out.push({
+          id: entry.id,
+          lat: entry.lat,
+          lng: entry.lng,
+          toLat: entry.toLat,
+          toLng: entry.toLng,
+          animating: animatingMarkers.has(entry),
+          motionMode: entry.motionPath ? entry.motionPath.mode : null,
+          continuousHeading: entry.continuousHeading,
+          headingDeg: tel ? tel.headingDeg : null,
+          lagState: entry.lagState,
+          speedKmh: tel ? tel.speedKmh : null,
+          moving: tel ? tel.moving : null,
+          isSnapback: tel ? Boolean(tel.isSnapback) : false,
+          motionHint: tel ? tel.motionHint : null,
+        })
+      }
+      return out
+    },
+    getStats() {
+      return {
+        nearbyCount: nearbyItems.length,
+        markerCount: vehicleMarkers.size,
+        animatingCount: animatingMarkers.size,
+        routesLoaded: routesList.length,
+        activeRouteId: getActiveHighlightedRoute()?.id || null,
+        selectedKind,
+        selectedRouteId,
+        selectedVehicleId,
+        selectedStopName: selectedStop?.name || null,
+        liveEnabled,
+        styleReady,
+        activeTabId,
+      }
+    },
+  }),
+})
+

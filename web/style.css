@@ -98,6 +98,7 @@
 html,
 body {
   height: 100%;
+  overflow-x: clip;
 }
 
 body {
@@ -2135,6 +2136,127 @@ h2 {
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.28);
 }
 
+/* Market-standard telemetry lag visualization (Yandex / 2GIS style) */
+.ym-pin-lag-dot {
+  display: none;
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.35);
+}
+
+.ym-pin[data-lag="delayed"] .ym-pin-inner {
+  opacity: 0.82;
+}
+
+.ym-pin[data-lag="delayed"] .ym-pin-lag-dot,
+.ym-pin[data-lag="stale"] .ym-pin-lag-dot,
+.ym-pin[data-lag="lost"] .ym-pin-lag-dot {
+  display: block;
+}
+
+.ym-pin[data-lag="stale"] .ym-pin-inner,
+.ym-pin[data-lag="lost"] .ym-pin-inner {
+  opacity: 0.58;
+}
+
+.ym-pin[data-lag="stale"] .ym-pin-circle::after,
+.ym-pin[data-lag="lost"] .ym-pin-circle::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 2px dashed #f59e0b;
+  pointer-events: none;
+}
+
+.ym-pin.is-active[data-lag="delayed"] .ym-pin-inner,
+.ym-pin.is-active[data-lag="stale"] .ym-pin-inner,
+.ym-pin.is-hover[data-lag="delayed"] .ym-pin-inner,
+.ym-pin.is-hover[data-lag="stale"] .ym-pin-inner {
+  opacity: 0.96;
+}
+
+/* Smooth fade-in on teleport snap (no flying across city blocks) */
+@keyframes ym-pin-snap-fade {
+  0% {
+    opacity: 0.35;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.ym-pin.ym-pin-snap .ym-pin-inner {
+  animation: ym-pin-snap-fade 200ms var(--ease-out);
+}
+
+/* Lag badge inside vehicle detail position block & rows */
+.pos-lag-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.row-lag-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+  border: 1px solid var(--amber-line);
+  white-space: nowrap;
+}
+
+/* Worst-case layout hardening (break-ui) */
+.fleet-sidebar,
+.sidebar-pane,
+.vehicle-detail,
+.panel-card,
+.header-actions,
+.brand,
+.row,
+.row b,
+.row-veh-meta,
+.stop-board-title-wrap,
+.stop-eta-info,
+.toast-body {
+  min-width: 0;
+}
+
+.detail-plate,
+.detail-route-title,
+.detail-route-sub,
+.stop-board-title,
+.stop-board-sub,
+.log-msg,
+.toast-title,
+.toast-detail,
+.kpi-value {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.row-veh-num {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.table-wrap {
+  max-width: 100%;
+}
+
 /* =========================
    Tabs 2 & 3: Workspaces
    ========================= */
@@ -2164,6 +2286,7 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .kpi-label {
@@ -2173,7 +2296,7 @@ h2 {
 }
 
 .kpi-value {
-  font-size: 26px;
+  font-size: clamp(20px, 2vw, 26px);
   font-weight: 700;
   letter-spacing: -0.6px;
   color: var(--ink);

@@ -31,3 +31,22 @@ rebuild в reports.js выполняет полный merge в новую пус
 
 * Расписание PostgreSQL — String JSON по ключу tm:schedule:<версия>:<начало UTC>:<конец UTC>, TTL 60 с. Промах восстанавливает результат SQL. Выпуск меняет версию. При 2 новых периодах/с и 8 КиБ на ответ в установившемся режиме около 960 КиБ.
 * Последняя позиция — GEO tm:geo по vehicle_id и Hash tm:pos с JSON по тому же номеру. Общие ключи без TTL. Логический срок точки 5 минут по generated_at, сравнение revision и запись обеих структур в Lua. Источник восстановления current_position. При 5000 машинах и 300 Б на обе записи около 1,43 МиБ. Рост зависит от размера парка, требуется очистка выбывших машин. Оценки без накладных расходов, реплик и AOF.
+
+## Автоматическая проверка маршрутизации («Восхитительно»)
+
+Кластер развёрнут самостоятельно без шаблона курса (`kt07/compose.yaml`, `kt07/run.sh`). Для автоматической проверки targeted и scatter-gather маршрутизации на поднятом стенде используется [`kt07/verify_routing.sh`](verify_routing.sh) (запускает [`kt07/verify_routing.js`](verify_routing.js) в `router` и проверяет `winningPlan.stage`, `winningPlan.shards`, `nReturned` и `totalDocsExamined` по 10 кейсам).
+
+Сохранённый контрольный прогон — [`kt07/routing_check.json`](routing_check.json) (`status: "PASS"`, `10/10`):
+
+Кейс | Коллекция | Фильтр | Ожидание | Факт (шард / просмотрено / возвращено)
+---|---|---|---|---
+`hashed_point_42` | `inspections` | `{deviceId: Long(42)}` | targeted (1) | `SINGLE_SHARD` (`west`) / 10 / 10
+`hashed_point_other_shard` | `inspections` | `{deviceId: Long(1)}` | targeted (1) | `SINGLE_SHARD` (`east`) / 10 / 10
+`hashed_range_lte_100` | `inspections` | `{deviceId: {$lte: Long(100)}}` | scatter-gather (2) | `SHARD_MERGE` (`east`, `west`) / 100000 / 1000
+`hashed_in_both_shards` | `inspections` | `{deviceId: {$in: [Long(42), Long(1)]}}` | scatter-gather (2) | `SHARD_MERGE` (`east`, `west`) / 20 / 20
+`hashed_non_shard_key_proc` | `inspections` | `{procedureId: proc}` | scatter-gather (2) | `SHARD_MERGE` (`east`, `west`) / 100000 / 100000
+`ranged_point_east` | `ranged` | `{deviceId: Long(42)}` | targeted (`east`) | `SINGLE_SHARD` (`east`) / 10 / 10
+`ranged_point_west` | `ranged` | `{deviceId: Long(6000)}` | targeted (`west`) | `SINGLE_SHARD` (`west`) / 10 / 10
+`ranged_range_east_lte_100` | `ranged` | `{deviceId: {$lte: Long(100)}}` | targeted (`east`) | `SINGLE_SHARD` (`east`) / 1000 / 1000
+`ranged_range_west_gte_9901` | `ranged` | `{deviceId: {$gte: Long(9901)}}` | targeted (`west`) | `SINGLE_SHARD` (`west`) / 1000 / 1000
+`ranged_non_shard_key_proc` | `ranged` | `{procedureId: proc}` | scatter-gather (2) | `SHARD_MERGE` (`east`, `west`) / 100000 / 100000

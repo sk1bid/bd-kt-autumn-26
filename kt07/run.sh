@@ -1,7 +1,8 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-dc(){ docker compose -p transport-kt0708-shards "$@"; }
+KT07_PROJECT="${KT07_PROJECT:-transport-kt0708-shards}"
+dc(){ docker compose -p "$KT07_PROJECT" "$@"; }
 ready(){
  for i in {1..60}; do
    if dc exec -T "$1" mongosh --quiet --eval "$2" >/dev/null 2>&1; then return; fi

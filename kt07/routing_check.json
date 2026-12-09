@@ -1,0 +1,202 @@
+{
+  "status": "PASS",
+  "total": 10,
+  "passed": 10,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "hashed_point_42",
+      "collection": "inspections",
+      "shardKey": {
+        "deviceId": "hashed"
+      },
+      "filter": "{deviceId: Long(42)}",
+      "expectedRouting": "targeted",
+      "actualRouting": "targeted",
+      "stage": "SINGLE_SHARD",
+      "shards": [
+        "west"
+      ],
+      "nReturned": 10,
+      "totalDocsExamined": 10,
+      "executionTimeMillis": 0,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "hashed_point_other_shard",
+      "collection": "inspections",
+      "shardKey": {
+        "deviceId": "hashed"
+      },
+      "filter": "{deviceId: Long(1)}",
+      "expectedRouting": "targeted",
+      "actualRouting": "targeted",
+      "stage": "SINGLE_SHARD",
+      "shards": [
+        "east"
+      ],
+      "nReturned": 10,
+      "totalDocsExamined": 10,
+      "executionTimeMillis": 0,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "hashed_range_lte_100",
+      "collection": "inspections",
+      "shardKey": {
+        "deviceId": "hashed"
+      },
+      "filter": "{deviceId: {$lte: Long(100)}}",
+      "expectedRouting": "scatter-gather",
+      "actualRouting": "scatter-gather",
+      "stage": "SHARD_MERGE",
+      "shards": [
+        "east",
+        "west"
+      ],
+      "nReturned": 1000,
+      "totalDocsExamined": 100000,
+      "executionTimeMillis": 11,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "hashed_in_both_shards",
+      "collection": "inspections",
+      "shardKey": {
+        "deviceId": "hashed"
+      },
+      "filter": "{deviceId: {$in: [Long(42), Long(1)]}}",
+      "expectedRouting": "scatter-gather",
+      "actualRouting": "scatter-gather",
+      "stage": "SHARD_MERGE",
+      "shards": [
+        "east",
+        "west"
+      ],
+      "nReturned": 20,
+      "totalDocsExamined": 20,
+      "executionTimeMillis": 0,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "hashed_non_shard_key_proc",
+      "collection": "inspections",
+      "shardKey": {
+        "deviceId": "hashed"
+      },
+      "filter": "{procedureId: proc}",
+      "expectedRouting": "scatter-gather",
+      "actualRouting": "scatter-gather",
+      "stage": "SHARD_MERGE",
+      "shards": [
+        "east",
+        "west"
+      ],
+      "nReturned": 100000,
+      "totalDocsExamined": 100000,
+      "executionTimeMillis": 21,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "ranged_point_east",
+      "collection": "ranged",
+      "shardKey": {
+        "deviceId": 1
+      },
+      "filter": "{deviceId: Long(42)}",
+      "expectedRouting": "targeted",
+      "actualRouting": "targeted",
+      "stage": "SINGLE_SHARD",
+      "shards": [
+        "east"
+      ],
+      "nReturned": 10,
+      "totalDocsExamined": 10,
+      "executionTimeMillis": 0,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "ranged_point_west",
+      "collection": "ranged",
+      "shardKey": {
+        "deviceId": 1
+      },
+      "filter": "{deviceId: Long(6000)}",
+      "expectedRouting": "targeted",
+      "actualRouting": "targeted",
+      "stage": "SINGLE_SHARD",
+      "shards": [
+        "west"
+      ],
+      "nReturned": 10,
+      "totalDocsExamined": 10,
+      "executionTimeMillis": 0,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "ranged_range_east_lte_100",
+      "collection": "ranged",
+      "shardKey": {
+        "deviceId": 1
+      },
+      "filter": "{deviceId: {$lte: Long(100)}}",
+      "expectedRouting": "targeted",
+      "actualRouting": "targeted",
+      "stage": "SINGLE_SHARD",
+      "shards": [
+        "east"
+      ],
+      "nReturned": 1000,
+      "totalDocsExamined": 1000,
+      "executionTimeMillis": 0,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "ranged_range_west_gte_9901",
+      "collection": "ranged",
+      "shardKey": {
+        "deviceId": 1
+      },
+      "filter": "{deviceId: {$gte: Long(9901)}}",
+      "expectedRouting": "targeted",
+      "actualRouting": "targeted",
+      "stage": "SINGLE_SHARD",
+      "shards": [
+        "west"
+      ],
+      "nReturned": 1000,
+      "totalDocsExamined": 1000,
+      "executionTimeMillis": 0,
+      "ok": true,
+      "errors": []
+    },
+    {
+      "name": "ranged_non_shard_key_proc",
+      "collection": "ranged",
+      "shardKey": {
+        "deviceId": 1
+      },
+      "filter": "{procedureId: proc}",
+      "expectedRouting": "scatter-gather",
+      "actualRouting": "scatter-gather",
+      "stage": "SHARD_MERGE",
+      "shards": [
+        "east",
+        "west"
+      ],
+      "nReturned": 100000,
+      "totalDocsExamined": 100000,
+      "executionTimeMillis": 16,
+      "ok": true,
+      "errors": []
+    }
+  ]
+}

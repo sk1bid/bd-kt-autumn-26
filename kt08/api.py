@@ -14,9 +14,16 @@ from starlette.responses import JSONResponse
 from pydantic import BaseModel, Field, AwareDatetime
 
 password = os.environ["LAB_PASSWORD"]
+PG_HOST = os.environ.get("PG_HOST", "127.0.0.1")
+PG_PORT = int(os.environ.get("PG_PORT", "55488"))
+PG_USER = os.environ.get("PG_USER", "postgres")
+MONGO_URI = os.environ.get("MONGO_URI", "mongodb://127.0.0.1:27088")
+REDIS_HOST = os.environ.get("REDIS_HOST", "127.0.0.1")
+REDIS_PORT = int(os.environ.get("REDIS_PORT", "6388"))
+
 cache = redis.Redis(
-    host="127.0.0.1",
-    port=6388,
+    host=REDIS_HOST,
+    port=REDIS_PORT,
     username="api",
     password=password,
     decode_responses=True,
@@ -25,16 +32,14 @@ cache = redis.Redis(
     retry=Retry(NoBackoff(), 0),
     protocol=2,
 )
-mongo = pymongo.MongoClient(
-    "mongodb://127.0.0.1:27088", timeoutMS=2000
-).transport_inspections
+mongo = pymongo.MongoClient(MONGO_URI, timeoutMS=2000).transport_inspections
 
 
 def pg():
     return psycopg.connect(
-        host="127.0.0.1",
-        port=55488,
-        user="postgres",
+        host=PG_HOST,
+        port=PG_PORT,
+        user=PG_USER,
         password=password,
         connect_timeout=2,
         row_factory=dict_row,

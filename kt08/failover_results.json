@@ -1,0 +1,328 @@
+{
+  "status": "PASS",
+  "timestamp": "2026-12-09T13:41:47.553838+00:00",
+  "compose_project": "transport-kt08-failover-verify",
+  "base_url": "http://127.0.0.1:8088",
+  "baseline": {
+    "status": "PASS",
+    "checks": [
+      {
+        "method": "GET",
+        "path": "/vehicles/nearby",
+        "status": 200,
+        "x_cache": null,
+        "server_timing": "api;dur=4.77",
+        "latency_ms": 6.51,
+        "ok": true
+      },
+      {
+        "method": "GET",
+        "path": "/vehicles/1/overview",
+        "status": 200,
+        "x_cache": null,
+        "server_timing": "api;dur=11.13",
+        "latency_ms": 11.87,
+        "ok": true
+      },
+      {
+        "method": "GET",
+        "path": "/reports/schedule",
+        "status": 200,
+        "x_cache": "MISS",
+        "server_timing": "api;dur=12.89",
+        "latency_ms": 13.59,
+        "ok": true
+      },
+      {
+        "method": "GET",
+        "path": "/reports/schedule",
+        "status": 200,
+        "x_cache": "HIT",
+        "server_timing": "api;dur=5.23",
+        "latency_ms": 6.0,
+        "ok": true
+      },
+      {
+        "method": "POST",
+        "path": "/inspections",
+        "status": 201,
+        "x_cache": null,
+        "server_timing": "api;dur=5.06",
+        "latency_ms": 5.75,
+        "ok": true
+      },
+      {
+        "method": "GET",
+        "path": "/reports/inspection-symptoms",
+        "status": 200,
+        "x_cache": null,
+        "server_timing": "api;dur=1.16",
+        "latency_ms": 1.69,
+        "ok": true
+      }
+    ],
+    "baseline_vehicles": [
+      1,
+      2
+    ]
+  },
+  "scenarios": [
+    {
+      "name": "redis_sigkill",
+      "fault_injection": "docker compose kill -s SIGKILL redis",
+      "status": "PASS",
+      "recovery_ms": 1.59,
+      "aof_intact_without_restore": true,
+      "redis_logs_clean": true,
+      "outage_checks": [
+        {
+          "method": "GET",
+          "path": "/vehicles/nearby",
+          "status": 503,
+          "x_cache": null,
+          "server_timing": "api;dur=0.70",
+          "latency_ms": 2.2,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/vehicles/1/overview",
+          "status": 503,
+          "x_cache": null,
+          "server_timing": "api;dur=5.71",
+          "latency_ms": 6.46,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/reports/schedule",
+          "status": 200,
+          "x_cache": "BYPASS",
+          "server_timing": "api;dur=8.57",
+          "latency_ms": 9.88,
+          "ok": true
+        },
+        {
+          "method": "POST",
+          "path": "/duties/1/release",
+          "status": 200,
+          "x_cache": null,
+          "server_timing": "api;dur=15.08",
+          "latency_ms": 15.91,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/reports/schedule",
+          "status": 200,
+          "x_cache": "BYPASS",
+          "server_timing": "api;dur=8.34",
+          "latency_ms": 9.16,
+          "ok": true
+        },
+        {
+          "method": "POST",
+          "path": "/inspections",
+          "status": 201,
+          "x_cache": null,
+          "server_timing": "api;dur=1.83",
+          "latency_ms": 2.48,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/reports/inspection-symptoms",
+          "status": 200,
+          "x_cache": null,
+          "server_timing": "api;dur=1.26",
+          "latency_ms": 1.82,
+          "ok": true
+        }
+      ],
+      "recovery_checks": [
+        {
+          "method": "GET",
+          "path": "/vehicles/nearby",
+          "status": 200,
+          "x_cache": null,
+          "server_timing": "api;dur=1.45",
+          "latency_ms": 2.32,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/reports/schedule",
+          "status": 200,
+          "x_cache": "MISS",
+          "server_timing": "api;dur=10.72",
+          "latency_ms": 11.27,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/reports/schedule",
+          "status": 200,
+          "x_cache": "HIT",
+          "server_timing": "api;dur=5.16",
+          "latency_ms": 5.8,
+          "ok": true
+        }
+      ]
+    },
+    {
+      "name": "mongo_stop",
+      "fault_injection": "docker compose stop mongo",
+      "status": "PASS",
+      "recovery_ms": 755.86,
+      "outage_checks": [
+        {
+          "method": "POST",
+          "path": "/inspections",
+          "status": 503,
+          "x_cache": null,
+          "server_timing": "api;dur=2307.47",
+          "latency_ms": 2309.52,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/reports/inspection-symptoms",
+          "status": 503,
+          "x_cache": null,
+          "server_timing": "api;dur=2014.08",
+          "latency_ms": 2015.9,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/reports/schedule",
+          "status": 200,
+          "x_cache": "HIT",
+          "server_timing": "api;dur=11.06",
+          "latency_ms": 12.32,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/vehicles/nearby",
+          "status": 200,
+          "x_cache": null,
+          "server_timing": "api;dur=1.72",
+          "latency_ms": 2.43,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/vehicles/1/overview",
+          "status": 200,
+          "x_cache": null,
+          "server_timing": "api;dur=12.35",
+          "latency_ms": 13.38,
+          "ok": true
+        }
+      ],
+      "recovery_checks": [
+        {
+          "method": "GET",
+          "path": "/reports/inspection-symptoms",
+          "status": 200,
+          "x_cache": null,
+          "server_timing": "api;dur=506.10",
+          "latency_ms": 508.57,
+          "ok": true
+        }
+      ]
+    },
+    {
+      "name": "pg_stop",
+      "fault_injection": "docker compose stop pg",
+      "status": "PASS",
+      "recovery_ms": 7.85,
+      "outage_checks": [
+        {
+          "method": "GET",
+          "path": "/reports/schedule",
+          "status": 503,
+          "x_cache": null,
+          "server_timing": "api;dur=1.59",
+          "latency_ms": 4.22,
+          "ok": true
+        },
+        {
+          "method": "POST",
+          "path": "/duties/2/release",
+          "status": 503,
+          "x_cache": null,
+          "server_timing": "api;dur=1.33",
+          "latency_ms": 2.5,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/vehicles/1/overview",
+          "status": 503,
+          "x_cache": null,
+          "server_timing": "api;dur=0.83",
+          "latency_ms": 1.96,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/vehicles/nearby",
+          "status": 200,
+          "x_cache": null,
+          "server_timing": "api;dur=2.74",
+          "latency_ms": 4.02,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/reports/inspection-symptoms",
+          "status": 200,
+          "x_cache": null,
+          "server_timing": "api;dur=2.08",
+          "latency_ms": 3.1,
+          "ok": true
+        }
+      ],
+      "recovery_checks": [
+        {
+          "method": "GET",
+          "path": "/vehicles/1/overview",
+          "status": 200,
+          "x_cache": null,
+          "server_timing": "api;dur=8.38",
+          "latency_ms": 9.85,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/reports/schedule",
+          "status": 200,
+          "x_cache": "HIT",
+          "server_timing": "api;dur=6.73",
+          "latency_ms": 7.41,
+          "ok": true
+        },
+        {
+          "method": "POST",
+          "path": "/duties/2/release",
+          "status": 200,
+          "x_cache": null,
+          "server_timing": "api;dur=22.59",
+          "latency_ms": 23.54,
+          "ok": true
+        },
+        {
+          "method": "GET",
+          "path": "/reports/schedule",
+          "status": 200,
+          "x_cache": "MISS",
+          "server_timing": "api;dur=11.52",
+          "latency_ms": 12.36,
+          "ok": true
+        }
+      ]
+    }
+  ]
+}

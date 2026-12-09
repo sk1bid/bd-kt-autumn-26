@@ -58,3 +58,32 @@ PostgreSQL | Расписание 503 даже с кэшем, поиск 200, п
 MISS 30 median,p95 ms 8.99 10.74
 HIT 30 median,p95 ms 5.97 8.17
 ```
+
+## Итоговая архитектурная схема
+
+```mermaid
+flowchart LR
+  Client["Клиент / Веб-пульт (/api)"] --> API["FastAPI (kt08/api.py)"]
+  API -->|"Наряды, расписание, ТС, current_position"| PG["PostgreSQL 17"]
+  API -->|"Осмотры, симптомы, процедуры"| Mongo["MongoDB 8.0"]
+  API -->|"Кэш расписания (TTL 60с) + GEO/Hash (Lua)"| Redis["Redis 7.4 (ACL + AOF always)"]
+  PG -.->|"Явная проекция api.py"| Redis
+```
+
+## Автоматизация сценариев отказов («Восхитительно»)
+
+Скрипт [`kt08/failover_test.py`](failover_test.py) автоматически проверяет матрицу всех 6 бизнес-эндпоинтов в штатном режиме, при отказе каждого из трёх хранилищ и после восстановления (включая аварийный `SIGKILL` для Redis с проверкой сохранности геоиндекса в AOF `always` без вызова `api.restore()`).
+
+Запуск на выделенном чистом стенде (при поднятом `uvicorn api:app --port 8088`):
+
+```sh
+.venv/bin/python failover_test.py --output failover_results.json
+```
+
+Сохранённый отчёт контрольного прогона — [`kt08/failover_results.json`](failover_results.json) (`status: "PASS"`, `compose_project: "transport-kt08-failover-verify"`):
+
+Отказ | Инъекция | Поведение эндпоинтов при отказе | Восстановление и целостность
+---|---|---|---
+**Redis** | `docker compose kill -s SIGKILL redis` | `/vehicles/nearby`, `/vehicles/1/overview` → `503`; `/reports/schedule` → `200 BYPASS`; `POST /duties/1/release` → `200`; `/inspections`, `/reports/inspection-symptoms` → `201`/`200` | `1.59 мс` до `PING`; `/vehicles/nearby` сразу вернул `[1, 2]` из AOF без `api.restore()`, логи без `CRITICAL`/`NOPERM`
+**MongoDB** | `docker compose stop mongo` | `POST /inspections`, `/reports/inspection-symptoms` → `503`; `/reports/schedule` → `200 HIT`; `/vehicles/nearby`, `/vehicles/1/overview` → `200` | `755.86 мс` до `ping`; сохранённые 2 осмотра доступны (`count: 2`)
+**PostgreSQL** | `docker compose stop pg` | `/reports/schedule`, `POST /duties/2/release`, `/vehicles/1/overview` → `503`; `/vehicles/nearby`, `/reports/inspection-symptoms` → `200` | `7.85 мс` после `--wait`; кэш расписания в Redis сохранился (`HIT`), выпуск наряда 2 → `200` (`pending_trips: 3`)

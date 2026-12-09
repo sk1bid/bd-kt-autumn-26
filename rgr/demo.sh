@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 KT08_DIR="$REPO_ROOT/kt08"
-WEB_DIR="${WEB_DIR:-$REPO_ROOT/../bd-kt-autumn-26-web/web}"
+WEB_DIR="${WEB_DIR:-$REPO_ROOT/web}"
 STATE_DIR="${RGR_STATE_DIR:-/tmp/rgr-demo}"
 
 API_HOST="127.0.0.1"
@@ -31,7 +31,7 @@ usage() {
   rgr/demo.sh down [--clean]  Остановить веб, API и контейнеры (--clean удаляет контейнеры и тома)
 
 Переменные окружения:
-  WEB_DIR               Каталог веб-пульта (по умолчанию: ../bd-kt-autumn-26-web/web)
+  WEB_DIR               Каталог веб-пульта (по умолчанию: ./web)
   WEB_MODE              Режим Vite: auto (по умолчанию), dev или preview
   COMPOSE_PROJECT_NAME  Имя проекта Docker Compose (переопределяет kt08/.env)
   API_PORT              Порт FastAPI/uvicorn (по умолчанию: 8088)

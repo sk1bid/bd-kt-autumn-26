@@ -15,7 +15,7 @@
 ```
 
 Переменные окружения (при необходимости):
-- `WEB_DIR` — путь к каталогу веб-пульта (по умолчанию `../bd-kt-autumn-26-web/web`).
+- `WEB_DIR` — путь к каталогу веб-пульта (по умолчанию `./web`).
 - `WEB_MODE` — режим Vite: `auto` (по умолчанию: пытается `dev`, при зависании за 3 с автоматически переключается на `preview` из `dist/` с прокси `/api`), `dev` или `preview`.
 - `COMPOSE_PROJECT_NAME` — имя проекта Compose (если нужен изолированный чистый стенд, например `COMPOSE_PROJECT_NAME=transport-rgr-defense ./rgr/demo.sh up`).
 
